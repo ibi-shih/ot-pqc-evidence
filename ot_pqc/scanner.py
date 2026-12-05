@@ -14,6 +14,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed25519, ed448, rsa
 from cryptography.hazmat.primitives.serialization import Encoding
 
+from . import __version__
+
 
 class ProbeError(Exception):
     """An observation cannot be completed or decoded."""
@@ -142,7 +144,7 @@ def probe_ssh(host: str, port: int = 22, timeout: float = 5) -> dict[str, Any]:
     try:
         with socket.create_connection((host, port), timeout=timeout) as conn:
             conn.settimeout(timeout)
-            conn.sendall(b"SSH-2.0-ot-pqc-evidence_0.1\r\n")
+            conn.sendall(f"SSH-2.0-ot-pqc-evidence_{__version__}\r\n".encode("ascii"))
             banner = _ssh_banner(conn)
             for _ in range(8):
                 packet_length = struct.unpack(">I", _read_exact(conn, 4))[0]

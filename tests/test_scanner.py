@@ -1,3 +1,4 @@
+import hashlib
 import json
 import socket
 import ssl
@@ -137,6 +138,13 @@ class ScannerTests(unittest.TestCase):
             result = json.loads(output.read_text())
             self.assertEqual(result["asset"]["firmware"], "1.2.3")
             self.assertEqual(result["overall_pqc_readiness"], "unknown")
+            packed_path = Path(folder) / "evidence-pack.json"
+            self.assertEqual(main(["pack", str(output), "--output", str(packed_path)]), 0)
+            packed = json.loads(packed_path.read_text())
+            self.assertEqual(packed["schema_version"], "0.2")
+            self.assertEqual(packed["observations"][0]["source_report"]["sha256"],
+                             hashlib.sha256(output.read_bytes()).hexdigest())
+            self.assertEqual(packed["overall_pqc_readiness"], "unknown")
 
 
 if __name__ == "__main__":

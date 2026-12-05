@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from .pack import build_pack
 from .scanner import ProbeError, probe_ssh, probe_tls, report, scan_certificate_file
 
 
@@ -21,6 +22,13 @@ def build_parser():
     probe.add_argument("--timeout", type=float, default=5)
     probe.add_argument("--active-lab", action="store_true",
                        help="Confirm authorization and lab scope; required for probe")
+    pack = sub.add_parser("pack", help="Combine v0.1 reports into one offline v0.2 evidence pack")
+    pack.add_argument("reports", nargs="+", type=Path, help="Local v0.1 observation reports")
+    pack.add_argument("--vendor-statement", action="append", type=Path, default=[], metavar="TXT",
+                      help="UTF-8 vendor statement supplied by the operator; unverified")
+    pack.add_argument("--vendor-document", action="append", type=Path, default=[], metavar="FILE",
+                      help="Reference a vendor document by filename and SHA-256; not parsed")
+    pack.add_argument("--output", type=Path, help="Write JSON to path instead of stdout")
     for cmd in (cert, probe):
         cmd.add_argument("--asset-id", required=True)
         cmd.add_argument("--model", required=True)
@@ -32,7 +40,12 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
-        if args.command == "cert":
+        if args.command == "pack":
+            inputs = [*args.reports, *args.vendor_statement, *args.vendor_document]
+            if args.output and any(args.output.resolve() == path.resolve() for path in inputs):
+                raise ProbeError("Output path must not overwrite an input file")
+            result = build_pack(args.reports, args.vendor_statement, args.vendor_document)
+        elif args.command == "cert":
             observation = scan_certificate_file(args.file)
         else:
             if not args.active_lab:
@@ -44,8 +57,9 @@ def main(argv=None):
             observation = (probe_tls(args.host, args.port or 443, args.timeout)
                            if args.protocol == "tls" else
                            probe_ssh(args.host, args.port or 22, args.timeout))
-        rendered = json.dumps(report(args.asset_id, args.model, args.firmware,
-                                     observation), ensure_ascii=False, indent=2) + "\n"
+        if args.command != "pack":
+            result = report(args.asset_id, args.model, args.firmware, observation)
+        rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
         if args.output:
             args.output.write_text(rendered, encoding="utf-8")
         else:

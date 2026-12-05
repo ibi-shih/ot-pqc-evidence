@@ -6,3 +6,5 @@ __pycache__/
 report.json
 tls.json
 ssh.json
+cert.json
+evidence-pack.json
