@@ -6,6 +6,7 @@ import struct
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from cryptography.x509.oid import NameOID
 from ot_pqc.cli import main
 from ot_pqc.scanner import (
     ProbeError, certificate_observation, parse_ssh_kexinit,
-    probe_ssh, probe_tls, report,
+    report,
 )
 
 
@@ -85,12 +86,21 @@ class ScannerTests(unittest.TestCase):
             except Exception as exc:
                 errors.append(exc)
 
-        thread = threading.Thread(target=serve, daemon=True)
-        thread.start()
-        finding = probe_ssh("127.0.0.1", port)
-        thread.join(5)
+        with tempfile.TemporaryDirectory() as folder:
+            allowlist = Path(folder) / "allowlist.txt"
+            output = Path(folder) / "ssh.json"
+            allowlist.write_text("127.0.0.1\n")
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            self.assertEqual(main(["probe", "ssh", "127.0.0.1", "--port", str(port),
+                                   "--active-lab", "--allowlist", str(allowlist),
+                                   "--asset-id", "LAB-1", "--model", "Gateway-A",
+                                   "--firmware", "1.2.3", "--output", str(output)]), 0)
+            thread.join(5)
+            finding = json.loads(output.read_text())["observations"][0]
         self.assertFalse(errors)
         self.assertFalse(thread.is_alive())
+        self.assertEqual(finding["connected_ip"], "127.0.0.1")
         self.assertEqual(finding["pqc_kex_status"], "advertised")
         self.assertEqual(finding["pqc_named_kex_algorithms"], ["mlkem768x25519-sha256"])
 
@@ -118,11 +128,21 @@ class ScannerTests(unittest.TestCase):
 
             thread = threading.Thread(target=serve, daemon=True)
             thread.start()
-            finding = probe_tls("127.0.0.1", port)
+            allowlist = Path(folder) / "lab-allowlist.txt"
+            output = Path(folder) / "tls.json"
+            allowlist.write_text("127.0.0.1\n")
+            self.assertEqual(main(["probe", "tls", "127.0.0.1", "--port", str(port),
+                                   "--active-lab", "--allowlist", str(allowlist),
+                                   "--sni", "lab-device.local", "--asset-id", "LAB-1",
+                                   "--model", "Gateway-A", "--firmware", "1.2.3",
+                                   "--output", str(output)]), 0)
             thread.join(5)
+            finding = json.loads(output.read_text())["observations"][0]
             self.assertFalse(errors)
             self.assertFalse(thread.is_alive())
             self.assertEqual(finding["key_exchange_status"], "unknown")
+            self.assertEqual(finding["connected_ip"], "127.0.0.1")
+            self.assertEqual(finding["server_name"], "lab-device.local")
             self.assertEqual(finding["leaf_certificate"]["public_key"]["family"], "RSA")
             self.assertFalse(finding["certificate_trust_checked"])
 
@@ -132,8 +152,19 @@ class ScannerTests(unittest.TestCase):
             path.write_bytes(self.cert_pem)
             common = ["--asset-id", "LAB-1", "--model", "Gateway-A",
                       "--firmware", "1.2.3", "--output", str(output)]
-            self.assertEqual(main(["probe", "tls", "127.0.0.1", *common]), 2)
+            with patch("socket.create_connection", side_effect=AssertionError("unexpected network")):
+                self.assertEqual(main(["probe", "tls", "127.0.0.1", *common]), 2)
+                self.assertEqual(main(["probe", "tls", "127.0.0.1", "--active-lab",
+                                       *common]), 2)
+            allowlist = Path(folder) / "lab-allowlist.txt"
+            allowlist.write_text("127.0.0.2\n")
+            with patch("socket.create_connection", side_effect=AssertionError("unexpected network")):
+                self.assertEqual(main(["probe", "tls", "127.0.0.1", "--active-lab",
+                                       "--allowlist", str(allowlist), *common]), 2)
             self.assertFalse(output.exists())
+            self.assertEqual(main(["cert", str(path), *common[:-2],
+                                   "--output", str(path)]), 2)
+            self.assertEqual(path.read_bytes(), self.cert_pem)
             self.assertEqual(main(["cert", str(path), *common]), 0)
             result = json.loads(output.read_text())
             self.assertEqual(result["asset"]["firmware"], "1.2.3")

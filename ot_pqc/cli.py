@@ -8,6 +8,7 @@ from pathlib import Path
 from .cbom import export_cbom, load_pack
 from .pack import build_pack
 from .scanner import ProbeError, probe_ssh, probe_tls, report, scan_certificate_file
+from .target import approved_lab_ip
 
 
 def build_parser():
@@ -23,6 +24,10 @@ def build_parser():
     probe.add_argument("--timeout", type=float, default=5)
     probe.add_argument("--active-lab", action="store_true",
                        help="Confirm authorization and lab scope; required for probe")
+    probe.add_argument("--allowlist", type=Path, metavar="FILE",
+                       help="Local UTF-8 file of exact authorized lab IPs; required for probe")
+    probe.add_argument("--sni", metavar="HOSTNAME",
+                       help="Optional TLS server name; the connection still goes to the allowed IP")
     pack = sub.add_parser("pack", help="Combine v0.1 reports into one offline v0.2 evidence pack")
     pack.add_argument("reports", nargs="+", type=Path, help="Local v0.1 observation reports")
     pack.add_argument("--vendor-statement", action="append", type=Path, default=[], metavar="TXT",
@@ -55,17 +60,24 @@ def main(argv=None):
                 raise ProbeError("Output path must not overwrite an input file")
             result = build_pack(args.reports, args.vendor_statement, args.vendor_document)
         elif args.command == "cert":
+            if args.output and args.output.resolve() == args.file.resolve():
+                raise ProbeError("Output path must not overwrite an input file")
             observation = scan_certificate_file(args.file)
         else:
             if not args.active_lab:
                 raise ProbeError("Active probes require --active-lab and an authorized lab target")
+            if args.allowlist is None:
+                raise ProbeError("Active probes require --allowlist with the exact lab IP")
+            if args.sni and args.protocol != "tls":
+                raise ProbeError("--sni applies to TLS only")
             if args.port is not None and not 1 <= args.port <= 65535:
                 raise ProbeError("Port must be 1–65535")
             if not 0 < args.timeout <= 30:
                 raise ProbeError("Timeout must be >0 and <=30 seconds")
-            observation = (probe_tls(args.host, args.port or 443, args.timeout)
+            ip = approved_lab_ip(args.host, args.allowlist)
+            observation = (probe_tls(ip, args.port or 443, args.timeout, sni=args.sni)
                            if args.protocol == "tls" else
-                           probe_ssh(args.host, args.port or 22, args.timeout))
+                           probe_ssh(ip, args.port or 22, args.timeout))
         if args.command in ("cert", "probe"):
             result = report(args.asset_id, args.model, args.firmware, observation)
         rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"

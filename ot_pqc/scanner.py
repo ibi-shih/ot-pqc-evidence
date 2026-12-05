@@ -55,12 +55,14 @@ def certificate_observation(data: bytes, source: str) -> dict[str, Any]:
 
 
 def scan_certificate_file(path: Path) -> dict[str, Any]:
-    if path.stat().st_size > 1_000_000:
+    with path.open("rb") as handle:
+        data = handle.read(1_000_001)
+    if len(data) > 1_000_000:
         raise ProbeError("Certificate file exceeds the 1 MB limit")
-    return certificate_observation(path.read_bytes(), str(path))
+    return certificate_observation(data, str(path))
 
 
-def probe_tls(host: str, port: int = 443, timeout: float = 5) -> dict[str, Any]:
+def probe_tls(host: str, port: int = 443, timeout: float = 5, *, sni: str | None = None) -> dict[str, Any]:
     """Make one TLS connection. Trust and hostname validation are not performed."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
@@ -68,10 +70,12 @@ def probe_tls(host: str, port: int = 443, timeout: float = 5) -> dict[str, Any]:
     try:
         with socket.create_connection((host, port), timeout=timeout) as raw:
             raw.settimeout(timeout)
-            with context.wrap_socket(raw, server_hostname=host) as conn:
+            with context.wrap_socket(raw, server_hostname=sni or host) as conn:
                 cert = conn.getpeercert(binary_form=True)
                 return {
                     "kind": "tls_handshake", "source": f"{host}:{port}",
+                    "connected_ip": conn.getpeername()[0],
+                    "server_name": sni,
                     "tls_version": conn.version(),
                     "cipher": conn.cipher()[0] if conn.cipher() else None,
                     "key_exchange_status": "unknown",
@@ -162,6 +166,7 @@ def probe_ssh(host: str, port: int = 22, timeout: float = 5) -> dict[str, Any]:
                         word in name.lower() for word in ("mlkem", "ml-kem", "sntrup", "kyber"))]
                     return {
                         "kind": "ssh_advertisement", "source": f"{host}:{port}",
+                        "connected_ip": conn.getpeername()[0],
                         "server_banner": banner,
                         "advertised_kex_algorithms": names,
                         "advertised_host_key_algorithms": fields["server_host_key_algorithms"],

@@ -1,3 +1,3 @@
 """Evidence-first inventory; no whole-device PQC readiness claim."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
