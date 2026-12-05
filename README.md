@@ -1,6 +1,6 @@
 # OT PQC Evidence
 
-An early, evidence-first cryptographic inventory for **one industrial device in an authorized lab**. Version 0.3.0 adds an **offline partial CycloneDX 1.7 CBOM export** from the v0.2 evidence pack. The pack's `overall_pqc_readiness` remains `unknown`: certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
+An early, evidence-first cryptographic inventory for **one industrial device in an authorized lab**. Version 0.4.0 tightens active probe targeting and CI permissions. The v0.3 partial CycloneDX 1.7 CBOM export remains available. The pack's `overall_pqc_readiness` remains `unknown`: certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
 
 This is not a vulnerability scanner, a certification, or a production OT assessment.
 
@@ -29,14 +29,20 @@ pip install -e .
 ot-pqc cert ./lab-device.pem --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output report.json
 ```
 
-On Windows, activate with `.venv\Scripts\activate`. For **your own authorized lab endpoint only**, opt in to one connection:
+On Windows, activate with `.venv\Scripts\activate`. For **your own authorized lab endpoint only**, make a separate local UTF-8 file named `lab-allowlist.txt` containing the exact lab IP address, one per line (up to 64 entries). This example address is reserved for documentation:
 
-```sh
-ot-pqc probe tls 192.0.2.10 --port 443 --active-lab --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output tls.json
-ot-pqc probe ssh 192.0.2.10 --port 22 --active-lab --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output ssh.json
+```text
+192.0.2.10
 ```
 
-`192.0.2.10` is a documentation address; replace it with your lab device. There is no subnet scan. Even one connection can affect some controllers. Do not probe production OT devices without separate safety review. The TLS probe does not verify certificate trust or hostname; this is explicit in its output. Reports may contain internal asset IDs, hostnames, banners and certificate subjects.
+Then opt in to one connection:
+
+```sh
+ot-pqc probe tls 192.0.2.10 --port 443 --active-lab --allowlist lab-allowlist.txt --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output tls.json
+ot-pqc probe ssh 192.0.2.10 --port 22 --active-lab --allowlist lab-allowlist.txt --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output ssh.json
+```
+
+Replace `192.0.2.10` **in both places** with your actual lab device IP. The CLI rejects DNS hostnames, globally reachable IPs, CIDR ranges, missing allowlists and unlisted IPs. If TLS requires a virtual host name, add `--sni lab-device.example` to the TLS command; the TCP connection still goes only to the allowed literal IP. The report records the connected IP. This is an accidental-target guard, not proof of lab authorization. There is no subnet scan. Even one connection can affect some controllers. Do not probe production OT devices without separate safety review. The TLS probe does not verify certificate trust or hostname; this is explicit in its output. Reports may contain internal asset IDs, IP addresses, banners and certificate subjects. Keep the real allowlist and reports out of the public repository. Existing `cert`, `pack`, and `export-cbom` inputs remain usable; v0.4 requires the new allowlist only for active `probe` commands.
 
 Run tests: `python -m unittest discover -s tests -v`.
 
@@ -76,7 +82,7 @@ Custom `ot-pqc:*` properties retain observation roles, report filename/hash/time
 
 ## 繁體中文
 
-本工具只記錄一台已授權**實驗室設備**的型號、韌體版本與可觀察的加密證據。離線 `cert` 不連網；`probe` 必須明確加上 `--active-lab`。v0.2 新增離線 `pack`，把同設備、同型號及同韌體的 v0.1 觀察報告合併。**v0.3 新增 `export-cbom`**，將證據包轉為 CycloneDX 1.7 JSON 格式的「部分加密物料清單」：
+本工具只記錄一台已授權**實驗室設備**的型號、韌體版本與可觀察的加密證據。離線 `cert` 不連網。**v0.4 資安升級**要求主動 `probe` 同時提供 `--active-lab` 與本機 `--allowlist lab-allowlist.txt`，清單每行只能寫一個允許的實驗室 IP；目標必須是清單中的非公開 IP，不能用網域名稱或網段。這能降低打錯目標的機會，不能代替現場授權與安全審查。測試用法見上方英文指令；真實 IP 與輸出報告不要上傳到公開 GitHub。v0.2 的 `pack` 與 v0.3 的 `export-cbom` 仍是離線功能，將證據包轉為 CycloneDX 1.7 JSON 格式的「部分加密物料清單」：
 
 ```sh
 ot-pqc export-cbom evidence-pack.json --output cbom.json

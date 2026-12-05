@@ -169,6 +169,14 @@ def _tls(entry: dict[str, Any], certificates: dict[str, dict[str, Any]]) -> dict
         protocol["relatedCryptographicAssets"] = [{
             "ref": f"crypto/certificate/der-sha256/{leaf['sha256_der'].lower()}",
         }]
+    props = _provenance(entry, "single-tls-handshake") + [
+        _property("negotiated-tls-kem-or-group", "unknown"),
+        _property("certificate-trust-checked", "false"),
+    ]
+    if isinstance(observation.get("connected_ip"), str):
+        props.append(_property("connected-ip", observation["connected_ip"]))
+    if isinstance(observation.get("server_name"), str) and observation["server_name"]:
+        props.append(_property("tls-server-name", observation["server_name"]))
     return {
         "type": "cryptographic-asset",
         "name": f"TLS observation at {observation['source']}",
@@ -177,10 +185,7 @@ def _tls(entry: dict[str, Any], certificates: dict[str, dict[str, Any]]) -> dict
             "assetType": "protocol",
             "protocolProperties": protocol,
         },
-        "properties": _provenance(entry, "single-tls-handshake") + [
-            _property("negotiated-tls-kem-or-group", "unknown"),
-            _property("certificate-trust-checked", "false"),
-        ],
+        "properties": props,
     }
 
 
@@ -197,6 +202,8 @@ def _ssh(entry: dict[str, Any]) -> dict[str, Any]:
         _property("ssh-server-banner", banner),
         _property("negotiated-ssh-key-exchange", "unknown"),
     ]
+    if isinstance(observation.get("connected_ip"), str):
+        props.append(_property("connected-ip", observation["connected_ip"]))
     for field, key in (("advertised_kex_algorithms", "ssh-advertised-kex"),
                        ("advertised_host_key_algorithms", "ssh-advertised-host-key")):
         props.extend(_property(key, name) for name in observation[field])

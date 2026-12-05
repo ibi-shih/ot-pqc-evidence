@@ -8,3 +8,5 @@ tls.json
 ssh.json
 cert.json
 evidence-pack.json
+cbom.json
+lab-allowlist.txt
