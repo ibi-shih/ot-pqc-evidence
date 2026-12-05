@@ -145,6 +145,13 @@ class ScannerTests(unittest.TestCase):
             self.assertEqual(packed["observations"][0]["source_report"]["sha256"],
                              hashlib.sha256(output.read_bytes()).hexdigest())
             self.assertEqual(packed["overall_pqc_readiness"], "unknown")
+            cbom_path = Path(folder) / "cbom.json"
+            self.assertEqual(main(["export-cbom", str(packed_path),
+                                   "--output", str(cbom_path)]), 0)
+            cbom = json.loads(cbom_path.read_text())
+            self.assertEqual(cbom["specVersion"], "1.7")
+            self.assertEqual(cbom["components"][1]["cryptoProperties"]["assetType"],
+                             "certificate")
 
 
 if __name__ == "__main__":
