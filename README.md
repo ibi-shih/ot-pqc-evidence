@@ -1,10 +1,10 @@
 # OT PQC Evidence
 
-An early, evidence-first cryptographic inventory for **one industrial device in an authorized lab**. It records model and firmware version with each observation. The output's `overall_pqc_readiness` is always `unknown`: one certificate, TLS handshake, or SSH advertisement cannot establish whole-device PQC readiness.
+An early, evidence-first cryptographic inventory for **one industrial device in an authorized lab**. Version 0.2.0 adds an **offline evidence pack** that combines local observation reports for the same asset ID, model, and firmware. The output's `overall_pqc_readiness` is always `unknown`: certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
 
 This is not a vulnerability scanner, a certification, or a production OT assessment.
 
-| Input | What v0.1 observes | What remains unknown |
+| Input | What the v0.1 observation command records | What remains unknown |
 | --- | --- | --- |
 | Local PEM/DER X.509 certificate | Leaf public-key family, certificate signature OID, fingerprint | Where used, trust chain, firmware signing |
 | One TLS connection | TLS version, cipher name, leaf certificate | Negotiated TLS KEM/group, other device interfaces |
@@ -40,9 +40,33 @@ ot-pqc probe ssh 192.0.2.10 --port 22 --active-lab --asset-id LAB-01 --model Gat
 
 Run tests: `python -m unittest discover -s tests -v`.
 
+## Combine reports into a v0.2 evidence pack
+
+Create v0.1 observation reports with the commands above, using the **same** `--asset-id`, `--model`, and `--firmware` for each. Then combine them offline (the `pack` command makes no network connections):
+
+```sh
+ot-pqc cert ./lab-device.pem --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output cert.json
+ot-pqc pack cert.json tls.json ssh.json --output evidence-pack.json
+```
+
+The second command assumes `tls.json` and `ssh.json` were already created in the authorized lab. You may also pack just `cert.json`; missing observations are listed as **not observed**, never interpreted as absent device interfaces. Each included report keeps its original observation, limitations, and reported timestamp, plus the input file's name and SHA-256. A hash identifies the bytes supplied to the pack; it does not authenticate the report. Reports with a different asset ID, model, or firmware, duplicate input bytes, malformed JSON, or a non-`unknown` readiness claim are rejected. Existing v0.1 reports remain usable; the new pack has `schema_version: "0.2"`.
+
+Optionally, attach an operator-supplied UTF-8 text file containing a vendor statement and/or reference a vendor document such as a PDF:
+
+```sh
+ot-pqc pack cert.json tls.json ssh.json \
+  --vendor-statement ./vendor-note.txt \
+  --vendor-document ./vendor-manual.pdf \
+  --output evidence-pack.json
+```
+
+Statement text is copied into the pack under `vendor_statements` with status `unverified`. A vendor document is **not parsed or embedded**: only its filename, size, and SHA-256 appear under `vendor_documents`, with status `not_interpreted`. Neither is promoted to a tool observation or a verified fact. Keep source files separately, and review reports before sharing: asset IDs, hostnames, certificate subjects, banners, and statement text may be sensitive. This version does not compare firmware versions, verify vendor identity, import other scanners' output, or export CBOM.
+
 ## 繁體中文
 
-本工具只記錄一台已授權**實驗室設備**的型號、韌體版本與可觀察的加密證據。離線 `cert` 不連網；`probe` 必須明確加上 `--active-lab`。看到 RSA 憑證、TLS 版本或 SSH 宣告的演算法，不代表整台設備通過或未通過 PQC 檢驗。總結固定為 `unknown`（未知）。韌體簽章、更新機制、私鑰與專用通訊協定尚未檢查。
+本工具只記錄一台已授權**實驗室設備**的型號、韌體版本與可觀察的加密證據。離線 `cert` 不連網；`probe` 必須明確加上 `--active-lab`。v0.2.0 新增離線 `pack`，把同設備、同型號及同韌體的 v0.1 觀察報告合併，並保留輸入檔名與 SHA-256。看到 RSA 憑證、TLS 版本或 SSH 宣告的演算法，不代表整台設備通過或未通過 PQC 檢驗。總結固定為 `unknown`（未知）。韌體簽章、更新機制、私鑰與專用通訊協定尚未檢查。
+
+可用 `--vendor-statement` 加入 UTF-8 廠商說明文字檔，狀態固定為「未驗證」；`--vendor-document` 只記錄文件檔名、大小與指紋，**不會解析 PDF**。廠商文字與工具觀察分開存放，檔案指紋不能證明文件真實或內容正確。沒有 TLS／SSH 觀察，代表這次未提供觀察資料，不能推論設備不支援該介面。包含實際設備資訊的證據包請勿直接公開。
 
 ### 這能幫設備廠做什麼？
 
@@ -50,6 +74,6 @@ Run tests: `python -m unittest discover -s tests -v`.
 
 ## Scope
 
-The next candidate is an offline evidence pack combining approved scanner exports, product documentation and firmware-signing evidence. We will validate that format with device engineers first. This project does not bundle or claim to replace [testssl.sh](https://github.com/testssl/testssl.sh), [ssh-audit](https://github.com/jtesta/ssh-audit), or [pqcutils](https://github.com/anvilsecure/pqcutils).
+The next candidate is version-to-version comparison and importing approved scanner exports. We will validate the evidence-pack workflow with device engineers before making broader readiness claims. This project does not bundle or claim to replace [testssl.sh](https://github.com/testssl/testssl.sh), [ssh-audit](https://github.com/jtesta/ssh-audit), or [pqcutils](https://github.com/anvilsecure/pqcutils).
 
 Security and responsible disclosure: [SECURITY.md](SECURITY.md). License: [MIT](LICENSE).
