@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from .cbom import export_cbom, load_pack
 from .pack import build_pack
 from .scanner import ProbeError, probe_ssh, probe_tls, report, scan_certificate_file
 
@@ -29,6 +30,9 @@ def build_parser():
     pack.add_argument("--vendor-document", action="append", type=Path, default=[], metavar="FILE",
                       help="Reference a vendor document by filename and SHA-256; not parsed")
     pack.add_argument("--output", type=Path, help="Write JSON to path instead of stdout")
+    cbom = sub.add_parser("export-cbom", help="Export a partial CycloneDX 1.7 CBOM offline")
+    cbom.add_argument("evidence_pack", type=Path, help="Local v0.2 evidence pack")
+    cbom.add_argument("--output", type=Path, help="Write JSON to path instead of stdout")
     for cmd in (cert, probe):
         cmd.add_argument("--asset-id", required=True)
         cmd.add_argument("--model", required=True)
@@ -40,7 +44,12 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
-        if args.command == "pack":
+        if args.command == "export-cbom":
+            if args.output and args.output.resolve() == args.evidence_pack.resolve():
+                raise ProbeError("Output path must not overwrite an input file")
+            packed, digest = load_pack(args.evidence_pack)
+            result = export_cbom(packed, digest)
+        elif args.command == "pack":
             inputs = [*args.reports, *args.vendor_statement, *args.vendor_document]
             if args.output and any(args.output.resolve() == path.resolve() for path in inputs):
                 raise ProbeError("Output path must not overwrite an input file")
@@ -57,7 +66,7 @@ def main(argv=None):
             observation = (probe_tls(args.host, args.port or 443, args.timeout)
                            if args.protocol == "tls" else
                            probe_ssh(args.host, args.port or 22, args.timeout))
-        if args.command != "pack":
+        if args.command in ("cert", "probe"):
             result = report(args.asset_id, args.model, args.firmware, observation)
         rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
         if args.output:
