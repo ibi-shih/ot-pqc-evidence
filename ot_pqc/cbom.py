@@ -241,7 +241,9 @@ def _firmware(
     size = observed.get("size_bytes")
     if type(size) is not int or not 0 < size <= FILE_LIMIT:
         raise ProbeError("Firmware observation has invalid size")
-    if observed.get("file_format") not in ("zip", "raw_or_opaque_binary"):
+    if observed.get("file_format") not in (
+        "zip", "raw_or_opaque_binary", "cms_signeddata", "cms_signeddata_with_zip"
+    ):
         raise ProbeError("Firmware observation has invalid file format")
     if observed.get("source_url_verified") is not False:
         raise ProbeError("Firmware source URL cannot be asserted verified")
@@ -262,7 +264,7 @@ def _firmware(
             or not 0 <= observed["invalid_pem_candidates"] <= 64):
         raise ProbeError("Firmware observation has invalid coverage details")
     skipped = observed.get("skipped_members")
-    if not isinstance(skipped, list) or len(skipped) > 128 or any(
+    if not isinstance(skipped, list) or len(skipped) > 129 or any(
         not isinstance(item, dict) or not isinstance(item.get("member"), str)
         or not isinstance(item.get("reason"), str) for item in skipped
     ):
@@ -282,7 +284,46 @@ def _firmware(
     for cert in embedded:
         if not isinstance(cert, dict) or cert.get("kind") != "embedded_x509_certificate":
             raise ProbeError("Firmware observation has an unsupported certificate kind")
-        _certificate(cert, entry, "embedded-in-supplied-file-not-proven-installed", certificates)
+        role = cert.get("evidence_role", "embedded_pem_certificate_unverified")
+        if role not in ("embedded_pem_certificate_unverified",
+                        "cms_carried_certificate_unverified"):
+            raise ProbeError("Firmware certificate has an unsupported evidence role")
+        _certificate(cert, entry, role, certificates)
+    inventory = observed.get("member_inventory", [])
+    if not isinstance(inventory, list) or len(inventory) > 128 or any(
+        not isinstance(item, dict) or not isinstance(item.get("member"), str)
+        or not 0 < len(item["member"]) <= 203
+        or type(item.get("size_bytes")) is not int or item["size_bytes"] < 0
+        for item in inventory
+    ):
+        raise ProbeError("Firmware observation has invalid ZIP member inventory")
+    cms_objects = observed.get("cms_objects", [])
+    if not isinstance(cms_objects, list) or len(cms_objects) > 129 or any(
+        not isinstance(item, dict) or not isinstance(item.get("location"), str)
+        or not 0 < len(item["location"]) <= 203
+        or type(item.get("certificates_carried")) is not int
+        or item["certificates_carried"] < 0
+        or item.get("signature_verified") is not False
+        for item in cms_objects
+    ):
+        raise ProbeError("CMS observation cannot claim a verified signature")
+    metadata = observed.get("package_metadata_claims", [])
+    if not isinstance(metadata, list) or len(metadata) > 16 or any(
+        not isinstance(item, dict) or not isinstance(item.get("location"), str)
+        or not 0 < len(item["location"]) <= 203
+        or not isinstance(item.get("version"), str)
+        or not 0 < len(item["version"]) <= 100
+        or not isinstance(item.get("product_ids"), list)
+        or len(item["product_ids"]) > 16
+        or any(not isinstance(v, str) or len(v) > 100 for v in item["product_ids"])
+        or item.get("verification_status") != "unverified_package_metadata"
+        for item in metadata
+    ):
+        raise ProbeError("Firmware observation has invalid package metadata claims")
+    selected = observed.get("selected_member")
+    if selected is not None and (not isinstance(selected, str)
+                                 or not 0 < len(selected) <= 203):
+        raise ProbeError("Firmware observation has invalid selected member")
     component["hashes"] = [
         {"alg": "SHA-256", "content": sha256.lower()},
         {"alg": "SHA-512", "content": sha512.lower()},
@@ -291,6 +332,9 @@ def _firmware(
     component["properties"].extend([
         _property("file-size-bytes", str(size)),
         _property("file-format", observed["file_format"]),
+        _property("zip-member-inventory-count", str(len(inventory))),
+        _property("cms-objects-observed", str(len(cms_objects))),
+        _property("cms-signatures-verified", "false"),
         _property("inspected-regions", str(observed["inspected_regions"])),
         _property("skipped-members", str(len(skipped))),
         _property("candidate-strings-truncated",
@@ -304,6 +348,16 @@ def _firmware(
     ])
     if source_url:
         component["properties"].append(_property("unverified-source-url", source_url))
+    if selected:
+        component["properties"].append(_property("selected-nested-zip-member", selected))
+    component["properties"].extend(
+        _property("unverified-package-metadata-version", item["version"] + " @ " + item["location"])
+        for item in metadata
+    )
+    component["properties"].extend(
+        _property("unverified-package-product-id", product_id + " @ " + item["location"])
+        for item in metadata for product_id in item["product_ids"]
+    )
     component["properties"].extend(
         _property("candidate-string-only", item["marker"] + " @ " + item["location"])
         for item in markers

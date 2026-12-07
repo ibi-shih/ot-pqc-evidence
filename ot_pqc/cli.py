@@ -23,6 +23,8 @@ def build_parser():
     firmware.add_argument("--source-url", help="Operator-supplied HTTPS source URL; not fetched or verified")
     firmware.add_argument("--expected-sha256", help="Optional operator-supplied SHA-256 to compare")
     firmware.add_argument("--expected-sha512", help="Optional operator-supplied SHA-512 to compare")
+    firmware.add_argument("--select-member", metavar="EXACT_ZIP_PATH",
+                          help="Inspect one selected nested ZIP within a top-level package")
     probe = sub.add_parser("probe", help="Connect once to an authorized lab endpoint")
     probe.add_argument("protocol", choices=["tls", "ssh"])
     probe.add_argument("host")
@@ -71,7 +73,8 @@ def main(argv=None):
             observation = (scan_certificate_file(args.file) if args.command == "cert" else
                            scan_firmware_file(args.file, source_url=args.source_url,
                                               expected_sha256=args.expected_sha256,
-                                              expected_sha512=args.expected_sha512))
+                                              expected_sha512=args.expected_sha512,
+                                              select_member=args.select_member))
         else:
             if not args.active_lab:
                 raise ProbeError("Active probes require --active-lab and an authorized lab target")
