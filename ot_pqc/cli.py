@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from .cbom import export_cbom, load_pack
+from .firmware import scan_firmware_file
 from .pack import build_pack
 from .scanner import ProbeError, probe_ssh, probe_tls, report, scan_certificate_file
 from .target import approved_lab_ip
@@ -17,6 +18,11 @@ def build_parser():
     sub = top.add_subparsers(dest="command", required=True)
     cert = sub.add_parser("cert", help="Inspect local PEM/DER certificate offline")
     cert.add_argument("file", type=Path)
+    firmware = sub.add_parser("firmware", help="Inspect supplied firmware/update bytes offline")
+    firmware.add_argument("file", type=Path)
+    firmware.add_argument("--source-url", help="Operator-supplied HTTPS source URL; not fetched or verified")
+    firmware.add_argument("--expected-sha256", help="Optional operator-supplied SHA-256 to compare")
+    firmware.add_argument("--expected-sha512", help="Optional operator-supplied SHA-512 to compare")
     probe = sub.add_parser("probe", help="Connect once to an authorized lab endpoint")
     probe.add_argument("protocol", choices=["tls", "ssh"])
     probe.add_argument("host")
@@ -38,7 +44,7 @@ def build_parser():
     cbom = sub.add_parser("export-cbom", help="Export a partial CycloneDX 1.7 CBOM offline")
     cbom.add_argument("evidence_pack", type=Path, help="Local v0.2 evidence pack")
     cbom.add_argument("--output", type=Path, help="Write JSON to path instead of stdout")
-    for cmd in (cert, probe):
+    for cmd in (cert, firmware, probe):
         cmd.add_argument("--asset-id", required=True)
         cmd.add_argument("--model", required=True)
         cmd.add_argument("--firmware", required=True)
@@ -59,10 +65,13 @@ def main(argv=None):
             if args.output and any(args.output.resolve() == path.resolve() for path in inputs):
                 raise ProbeError("Output path must not overwrite an input file")
             result = build_pack(args.reports, args.vendor_statement, args.vendor_document)
-        elif args.command == "cert":
+        elif args.command in ("cert", "firmware"):
             if args.output and args.output.resolve() == args.file.resolve():
                 raise ProbeError("Output path must not overwrite an input file")
-            observation = scan_certificate_file(args.file)
+            observation = (scan_certificate_file(args.file) if args.command == "cert" else
+                           scan_firmware_file(args.file, source_url=args.source_url,
+                                              expected_sha256=args.expected_sha256,
+                                              expected_sha512=args.expected_sha512))
         else:
             if not args.active_lab:
                 raise ProbeError("Active probes require --active-lab and an authorized lab target")
@@ -78,7 +87,7 @@ def main(argv=None):
             observation = (probe_tls(ip, args.port or 443, args.timeout, sni=args.sni)
                            if args.protocol == "tls" else
                            probe_ssh(ip, args.port or 22, args.timeout))
-        if args.command in ("cert", "probe"):
+        if args.command in ("cert", "firmware", "probe"):
             result = report(args.asset_id, args.model, args.firmware, observation)
         rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
         if args.output:

@@ -180,6 +180,10 @@ def probe_ssh(host: str, port: int = 22, timeout: float = 5) -> dict[str, Any]:
 
 
 def report(asset_id: str, model: str, firmware: str, observation: dict[str, Any]) -> dict[str, Any]:
+    firmware_limitations = ([
+        "The firmware version and model are operator supplied; package-to-device match is not verified.",
+        "Static inspection cannot establish whether candidate code runs on a device.",
+    ] if observation["kind"] == "firmware_file_inspection" else [])
     return {
         "schema_version": "0.1", "generated_at": datetime.now(timezone.utc).isoformat(),
         "asset": {"id": asset_id, "model": model, "firmware": firmware},
@@ -190,5 +194,5 @@ def report(asset_id: str, model: str, firmware: str, observation: dict[str, Any]
             "SSH algorithms are advertised, not negotiated or authenticated.",
             "Firmware signing, updates, private keys, and proprietary protocols are not inspected.",
             "This is not regulatory conformity, vulnerability assessment, or a security rating.",
-        ],
+        ] + firmware_limitations,
     }

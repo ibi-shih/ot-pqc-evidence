@@ -51,7 +51,7 @@ class EvidencePackTests(unittest.TestCase):
         self.assertEqual(packed["vendor_documents"][0]["verification_status"], "not_interpreted")
         self.assertEqual(packed["vendor_documents"][0]["source"]["sha256"],
                          hashlib.sha256(document.read_bytes()).hexdigest())
-        self.assertEqual(packed["missing_observations"], [])
+        self.assertEqual(packed["missing_observations"], ["firmware_file_inspection"])
         self.assertEqual(packed["overall_pqc_readiness"], "unknown")
 
     def test_one_observation_keeps_missing_areas_unknown(self):
@@ -60,7 +60,7 @@ class EvidencePackTests(unittest.TestCase):
         self.assertEqual(main(["pack", str(cert), "--output", str(output)]), 0)
         packed = json.loads(output.read_text())
         self.assertEqual(packed["missing_observations"],
-                         ["tls_handshake", "ssh_advertisement"])
+                         ["tls_handshake", "ssh_advertisement", "firmware_file_inspection"])
         self.assertIn("firmware_signing_and_update_process", packed["unverified_areas"])
         self.assertEqual(packed["overall_pqc_readiness"], "unknown")
 

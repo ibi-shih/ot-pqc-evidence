@@ -15,6 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 from . import __version__
+from .firmware import FILE_LIMIT, MARKERS, _source_url
 from .pack import OBSERVATION_KINDS, _read_bounded
 from .scanner import ProbeError
 
@@ -74,8 +75,15 @@ def load_pack(path: Path) -> tuple[dict[str, Any], str]:
         _required_string(observation.get("source"), f"observation {index} source")
     observed = {item["observation"]["kind"] for item in observations}
     expected_missing = [kind for kind in OBSERVATION_KINDS if kind not in observed]
-    if pack.get("missing_observations") != expected_missing:
+    missing = pack.get("missing_observations")
+    legacy_missing = [kind for kind in expected_missing if kind != "firmware_file_inspection"]
+    if missing != expected_missing and not (
+        "firmware_file_inspection" not in observed and missing == legacy_missing
+    ):
         raise ProbeError("Evidence pack has inconsistent missing observations")
+    # Older v0.2 packs predate firmware inspection. Their omission means not
+    # observed, not evidence that a firmware file was inspected.
+    pack["missing_observations"] = expected_missing
     if (not isinstance(pack.get("unverified_areas"), list)
             or any(not isinstance(v, str) for v in pack["unverified_areas"])):
         raise ProbeError("Evidence pack has invalid unverified areas")
@@ -107,8 +115,9 @@ def _certificate(
     observation: Any, entry: dict[str, Any], role: str,
     certificates: dict[str, dict[str, Any]],
 ) -> None:
-    if not isinstance(observation, dict) or observation.get("kind") != "x509_leaf_certificate":
-        raise ProbeError("CBOM requires a valid observed X.509 leaf certificate")
+    if (not isinstance(observation, dict) or observation.get("kind") not in
+            ("x509_leaf_certificate", "embedded_x509_certificate")):
+        raise ProbeError("CBOM requires a supported X.509 certificate observation")
     digest = observation.get("sha256_der")
     if not isinstance(digest, str) or not SHA256.fullmatch(digest):
         raise ProbeError("Certificate observation has no DER SHA-256")
@@ -219,6 +228,88 @@ def _ssh(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _firmware(
+    entry: dict[str, Any], component: dict[str, Any],
+    certificates: dict[str, dict[str, Any]],
+) -> None:
+    """Attach a supplied package hash and leads without claiming device deployment."""
+    observed = entry["observation"]
+    sha256, sha512 = observed.get("file_sha256"), observed.get("file_sha512")
+    if (not isinstance(sha256, str) or not SHA256.fullmatch(sha256)
+            or not isinstance(sha512, str) or not re.fullmatch(r"[0-9a-fA-F]{128}", sha512)):
+        raise ProbeError("Firmware observation has invalid file hashes")
+    size = observed.get("size_bytes")
+    if type(size) is not int or not 0 < size <= FILE_LIMIT:
+        raise ProbeError("Firmware observation has invalid size")
+    if observed.get("file_format") not in ("zip", "raw_or_opaque_binary"):
+        raise ProbeError("Firmware observation has invalid file format")
+    if observed.get("source_url_verified") is not False:
+        raise ProbeError("Firmware source URL cannot be asserted verified")
+    source_url = observed.get("source_url")
+    if source_url is not None:
+        if not isinstance(source_url, str) or _source_url(source_url) != source_url:
+            raise ProbeError("Firmware observation has invalid source URL")
+    matches = observed.get("operator_supplied_hash_matches")
+    if (not isinstance(matches, dict) or type(matches.get("sha256")) is not bool
+            or type(matches.get("sha512")) is not bool):
+        raise ProbeError("Firmware observation has invalid operator hash comparison")
+    if (type(observed.get("inspected_regions")) is not int
+            or not 0 <= observed["inspected_regions"] <= 129):
+        raise ProbeError("Firmware observation has invalid inspection count")
+    if (type(observed.get("candidate_strings_truncated")) is not bool
+            or type(observed.get("certificates_truncated")) is not bool
+            or type(observed.get("invalid_pem_candidates")) is not int
+            or not 0 <= observed["invalid_pem_candidates"] <= 64):
+        raise ProbeError("Firmware observation has invalid coverage details")
+    skipped = observed.get("skipped_members")
+    if not isinstance(skipped, list) or len(skipped) > 128 or any(
+        not isinstance(item, dict) or not isinstance(item.get("member"), str)
+        or not isinstance(item.get("reason"), str) for item in skipped
+    ):
+        raise ProbeError("Firmware observation has invalid skipped members")
+    markers = observed.get("candidate_crypto_strings")
+    if not isinstance(markers, list) or len(markers) > 64:
+        raise ProbeError("Firmware observation has invalid candidate strings")
+    for item in markers:
+        if (not isinstance(item, dict) or not isinstance(item.get("marker"), str)
+                or not MARKERS.fullmatch(item["marker"].encode("utf-8"))
+                or not isinstance(item.get("location"), str)
+                or not 0 < len(item["location"]) <= 203):
+            raise ProbeError("Firmware observation has invalid candidate marker")
+    embedded = observed.get("embedded_certificates")
+    if not isinstance(embedded, list) or len(embedded) > 16:
+        raise ProbeError("Firmware observation has invalid certificate list")
+    for cert in embedded:
+        if not isinstance(cert, dict) or cert.get("kind") != "embedded_x509_certificate":
+            raise ProbeError("Firmware observation has an unsupported certificate kind")
+        _certificate(cert, entry, "embedded-in-supplied-file-not-proven-installed", certificates)
+    component["hashes"] = [
+        {"alg": "SHA-256", "content": sha256.lower()},
+        {"alg": "SHA-512", "content": sha512.lower()},
+    ]
+    component["properties"].extend(_provenance(entry, "supplied-firmware-file-offline"))
+    component["properties"].extend([
+        _property("file-size-bytes", str(size)),
+        _property("file-format", observed["file_format"]),
+        _property("inspected-regions", str(observed["inspected_regions"])),
+        _property("skipped-members", str(len(skipped))),
+        _property("candidate-strings-truncated",
+                  str(observed["candidate_strings_truncated"]).lower()),
+        _property("certificates-truncated", str(observed["certificates_truncated"]).lower()),
+        _property("invalid-pem-candidates", str(observed["invalid_pem_candidates"])),
+        _property("candidate-strings-are-unverified", "true"),
+        _property("file-hash-authenticity-and-deployment", "not verified"),
+        _property("operator-supplied-sha256-matched", str(matches["sha256"]).lower()),
+        _property("operator-supplied-sha512-matched", str(matches["sha512"]).lower()),
+    ])
+    if source_url:
+        component["properties"].append(_property("unverified-source-url", source_url))
+    component["properties"].extend(
+        _property("candidate-string-only", item["marker"] + " @ " + item["location"])
+        for item in markers
+    )
+
+
 def export_cbom(pack: dict[str, Any], pack_sha256: str) -> dict[str, Any]:
     """Map only observed certificate and protocol facts into a partial CBOM."""
     asset = pack["asset"]
@@ -226,8 +317,14 @@ def export_cbom(pack: dict[str, Any], pack_sha256: str) -> dict[str, Any]:
         (asset["id"] + "\0" + asset["model"]).encode("utf-8")).hexdigest()
     firmware_ref = "firmware/" + hashlib.sha256(
         (device_ref + "\0" + asset["firmware"]).encode("utf-8")).hexdigest()
+    firmware_component = {
+        "type": "firmware", "name": f"Firmware for {asset['model']}",
+        "version": asset["firmware"], "bom-ref": firmware_ref,
+        "properties": [_property("identity-verification", "operator supplied")],
+    }
     certificates: dict[str, dict[str, Any]] = {}
     protocols = []
+    firmware_seen = False
     for entry in pack["observations"]:
         kind = entry["observation"]["kind"]
         if kind == "x509_leaf_certificate":
@@ -235,8 +332,15 @@ def export_cbom(pack: dict[str, Any], pack_sha256: str) -> dict[str, Any]:
                          certificates)
         elif kind == "tls_handshake":
             protocols.append(_tls(entry, certificates))
-        else:
+        elif kind == "ssh_advertisement":
             protocols.append(_ssh(entry))
+        elif kind == "firmware_file_inspection":
+            if firmware_seen:
+                raise ProbeError("CBOM supports one supplied firmware file per pack")
+            _firmware(entry, firmware_component, certificates)
+            firmware_seen = True
+        else:
+            raise ProbeError("CBOM has unsupported observation kind")
 
     metadata_properties = [
         _property("scope", "partial inventory; one operator-identified device and firmware"),
@@ -273,11 +377,7 @@ def export_cbom(pack: dict[str, Any], pack_sha256: str) -> dict[str, Any]:
             "properties": metadata_properties,
         },
         "components": [
-            {
-                "type": "firmware", "name": f"Firmware for {asset['model']}",
-                "version": asset["firmware"], "bom-ref": firmware_ref,
-                "properties": [_property("identity-verification", "operator supplied")],
-            },
+            firmware_component,
             *certificates.values(), *protocols,
         ],
         "dependencies": [{"ref": device_ref, "dependsOn": [firmware_ref]}],

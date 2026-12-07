@@ -16,6 +16,7 @@ STATEMENT_LIMIT = 65_536
 DOCUMENT_LIMIT = 20_000_000
 OBSERVATION_KINDS = (
     "x509_leaf_certificate", "tls_handshake", "ssh_advertisement",
+    "firmware_file_inspection",
 )
 UNVERIFIED_AREAS = (
     "negotiated_tls_kem_or_group",
@@ -94,8 +95,13 @@ def build_pack(
     asset = None
     observations = []
     seen_reports = set()
+    firmware_count = 0
     for path in reports:
         identity, entry = _report_entry(path)
+        if entry["observation"]["kind"] == "firmware_file_inspection":
+            firmware_count += 1
+            if firmware_count > 1:
+                raise ProbeError("One evidence pack accepts only one firmware file inspection")
         if asset is None:
             asset = identity
         elif identity != asset:

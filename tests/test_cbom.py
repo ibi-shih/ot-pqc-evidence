@@ -109,7 +109,18 @@ class CBOMExportTests(unittest.TestCase):
         self.assertEqual(properties(result["components"][1])["ot-pqc:observation-role"],
                          ["operator-supplied-local-certificate"])
         self.assertEqual(properties(result["metadata"])["ot-pqc:missing-observation"],
-                         ["tls_handshake", "ssh_advertisement"])
+                         ["tls_handshake", "ssh_advertisement", "firmware_file_inspection"])
+
+    def test_legacy_pack_without_firmware_field_remains_readable(self):
+        packed = self.pack([CERT])
+        old = json.loads(packed.read_text())
+        old["missing_observations"] = ["tls_handshake", "ssh_advertisement"]
+        packed.write_text(json.dumps(old))
+        output = self.root / "cbom.json"
+        self.assertEqual(main(["export-cbom", str(packed), "--output", str(output)]), 0)
+        result = json.loads(output.read_text())
+        self.assertIn("firmware_file_inspection",
+                      properties(result["metadata"])["ot-pqc:missing-observation"])
 
     def test_rejects_invalid_claims_and_protects_input(self):
         packed = self.pack([CERT])

@@ -1,14 +1,15 @@
 # OT PQC Evidence
 
-An early, evidence-first cryptographic inventory for **one industrial device in an authorized lab**. Version 0.4.0 tightens active probe targeting and CI permissions. The v0.3 partial CycloneDX 1.7 CBOM export remains available. The pack's `overall_pqc_readiness` remains `unknown`: certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
+An early, evidence-first cryptographic inventory for **one operator-identified industrial device and firmware version**. Version 0.5.0 adds bounded offline inspection of an operator-supplied firmware/update file. The existing single-connection lab probes and partial CycloneDX 1.7 CBOM export remain available. The pack's `overall_pqc_readiness` remains `unknown`: package bytes, certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
 
 This is not a vulnerability scanner, a certification, or a production OT assessment.
 
-| Input | What the v0.1 observation command records | What remains unknown |
+| Input | What the observation command records | What remains unknown |
 | --- | --- | --- |
 | Local PEM/DER X.509 certificate | Leaf public-key family, certificate signature OID, fingerprint | Where used, trust chain, firmware signing |
 | One TLS connection | TLS version, cipher name, leaf certificate | Negotiated TLS KEM/group, other device interfaces |
 | One SSH connection | Server's advertised KEX and host-key algorithm names | Negotiated KEX, authentication, other configurations |
+| One local firmware/update file | File SHA-256/SHA-512, limited ASCII crypto-string leads and embedded PEM X.509 certificates (raw bytes or bounded ZIP members) | Whether it is authentic, installed, executed, malware-free or PQC-ready; firmware signature and update process |
 
 SSH KEX names containing `mlkem`, `ml-kem`, `sntrup`, or `kyber` are reported as *advertised PQC-family names*. This does not prove a completed PQC exchange, a standard-compliant implementation, or a secure device. A missing advertised name only describes the observed handshake.
 
@@ -17,6 +18,34 @@ SSH KEX names containing `mlkem`, `ml-kem`, `sntrup`, or `kyber` are reported as
 For a device maker or system integrator beginning a PQC review, this tool creates a small, traceable **starting record**: an observation is labelled with a device model and firmware version, and the raw algorithm names or certificate fingerprint appear in JSON. For example, if Gateway-A v1.2.3 presents an RSA certificate, the report records that certificate's key family and fingerprint. The engineer can then ask the product team which TLS key-exchange group is used, how firmware is signed, and how updates are delivered. This tool cannot answer those questions or decide whether the device is PQC-ready.
 
 The intended workflow has not yet been validated with external industrial-device engineers. We welcome feedback on whether this record is useful in a real lab review.
+
+## Inspect a vendor-supplied firmware file offline (v0.5)
+
+Download a firmware or update package through a source you are permitted to use, check its terms, and keep the original file private. The command below **does not fetch a URL, execute the firmware, connect to a device, or extract files to disk**. The model and version are entered by the operator and are not inferred or verified from the binary.
+
+```sh
+ot-pqc firmware ./firmware-inputs/vendor-update.bin \
+  --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 \
+  --source-url https://vendor.example/firmware-page \
+  --output firmware-report.json
+```
+
+`vendor.example` and the filename are placeholders. If the vendor publishes a checksum, you can add `--expected-sha256 HEX` or `--expected-sha512 HEX` to reject a local file that does not match the value you supply. The tool does not verify that the URL or checksum really belongs to the vendor. URLs with credentials, query strings or fragments are rejected to avoid putting tokens in reports.
+
+The input is limited to 64 MiB. Ordinary raw/opaque files are searched as bytes; ZIP packages are inspected without disk extraction, up to 128 entries, 8 MiB per entry and 64 MiB total expanded data. Oversized, encrypted, unsupported-compression or high-compression members are reported as skipped. Nested archives, other compression formats, DER certificates buried inside binaries, firmware signatures and executable code paths are not decoded. Each recognized library/algorithm string is **only a candidate lead**; even an `ml-kem` string does not show that the algorithm is implemented correctly or used by the device. Only parseable embedded PEM certificates are listed as certificates, without claiming they are installed or trusted. Zero findings can also mean that the package is opaque, encrypted or uses unsupported formats. This is not an antivirus scan.
+
+To combine with other observations for the **same operator-entered asset, model and firmware version**, run:
+
+```sh
+ot-pqc pack firmware-report.json --output firmware-pack.json
+ot-pqc export-cbom firmware-pack.json --output cbom.json
+```
+
+The partial CBOM records the supplied file hashes on the firmware component and marks strings as unverified leads. Embedded certificates are recorded with an explicit supplied-file role; they do not prove deployment. One pack accepts one firmware file inspection. Older v0.2 packs without firmware inspection remain readable and are treated as **firmware not observed**. Real firmware, allowlists and reports can contain sensitive or proprietary data; keep them out of the public repository.
+
+### Public-file check (2026-12-07)
+
+Two files downloaded from official Schneider Electric pages were inspected locally, without running them or committing the binaries: [Modicon Edge I/O NTS EIP/Modbus firmware](https://www.se.com/uk/en/download/document/NTSNEC1200_FW/) (`edgeio_nts_nim_eipmodbus_1.1.0.667.sedps`, 14,355,723 bytes) and [Link150 firmware update v5.3.7](https://www.se.com/in/en/download/document/FW_v5-3-7/) (`005.003.007.zip`, 10,417,327 bytes). The first was an opaque binary to this parser; the ZIP had three inspected members. Both yielded file hashes but **no recognized crypto-string lead or embedded PEM certificate**. These results demonstrate limited format coverage; they say nothing about the devices' cryptography, malware state or PQC readiness. The operator did not supply a vendor checksum to the command for these checks, so vendor integrity was not verified. The proprietary files and local reports are not in this repository.
 
 ## Install and try
 
@@ -48,7 +77,7 @@ Run tests: `python -m unittest discover -s tests -v`.
 
 ## Combine reports into a v0.2 evidence pack
 
-Create v0.1 observation reports with the commands above, using the **same** `--asset-id`, `--model`, and `--firmware` for each. Then combine them offline (the `pack` command makes no network connections):
+Create observation reports with the commands above, using the **same** `--asset-id`, `--model`, and `--firmware` for each. Then combine them offline (the `pack` command makes no network connections):
 
 ```sh
 ot-pqc cert ./lab-device.pem --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output cert.json
@@ -76,19 +105,21 @@ After creating a v0.2 evidence pack, run this offline command (no connection to 
 ot-pqc export-cbom evidence-pack.json --output cbom.json
 ```
 
-The output uses [CycloneDX 1.7 JSON](https://cyclonedx.org/docs/1.7/json/). It lists the **operator-identified physical device and firmware separately**, and creates cryptographic assets only from the supplied observations: one X.509 certificate if supplied locally or presented in TLS, one TLS protocol entry per observed connection, and one SSH protocol entry per observed advertisement. A locally supplied certificate is labelled as such: its presence on the device has not been proven. Identical certificate DER hashes are consolidated. A TLS cipher suite is recorded without claiming a negotiated TLS KEM/group. SSH algorithm names are recorded as **advertised only**, not as negotiated algorithms or verified implementations. The cryptographic asset list is necessarily incomplete.
+The output uses [CycloneDX 1.7 JSON](https://cyclonedx.org/docs/1.7/json/). It lists the **operator-identified physical device and firmware separately**, and creates cryptographic assets only from the supplied observations: X.509 certificates supplied locally, presented in TLS or parseable in a supplied firmware package; one TLS protocol entry per observed connection; and one SSH protocol entry per observed advertisement. A certificate found in a file is labelled as such: its presence on the device has not been proven. If a firmware file was inspected, its file hashes appear on the firmware component, with an explicit warning that authenticity and deployment are not verified. Candidate crypto strings appear as unverified properties, never as proven cryptographic assets. Identical certificate DER hashes are consolidated. A TLS cipher suite is recorded without claiming a negotiated TLS KEM/group. SSH algorithm names are recorded as **advertised only**, not as negotiated algorithms or verified implementations. The cryptographic asset list is necessarily incomplete.
 
 Custom `ot-pqc:*` properties retain observation roles, report filename/hash/timestamp, unknown areas, and the input pack's SHA-256. Vendor statements and documents contribute **unverified source references only**; their contents do not become cryptographic assets or readiness findings. A certificate's full DER SHA-256 is stored as a component hash; CycloneDX's `certificateProperties.fingerprint` is left unset because that field describes a different fingerprint calculation. File hashes do not authenticate supplied reports, model/firmware identity, or vendor claims. Keep the original pack and source files for review. The export can contain internal asset IDs, endpoint names and certificate subjects, so inspect it before sharing. This version does not compare firmware versions, verify vendor identity, or import other scanners' output.
 
 ## 繁體中文
 
-本工具只記錄一台已授權**實驗室設備**的型號、韌體版本與可觀察的加密證據。離線 `cert` 不連網。**v0.4 資安升級**要求主動 `probe` 同時提供 `--active-lab` 與本機 `--allowlist lab-allowlist.txt`，清單每行只能寫一個允許的實驗室 IP；目標必須是清單中的非公開 IP，不能用網域名稱或網段。這能降低打錯目標的機會，不能代替現場授權與安全審查。測試用法見上方英文指令；真實 IP 與輸出報告不要上傳到公開 GitHub。v0.2 的 `pack` 與 v0.3 的 `export-cbom` 仍是離線功能，將證據包轉為 CycloneDX 1.7 JSON 格式的「部分加密物料清單」：
+**v0.5 韌體檔離線分析**：使用 `ot-pqc firmware ./firmware-inputs/vendor-update.bin --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output firmware-report.json`。檔案可為一般二進位檔或 ZIP 更新包；只記錄雜湊、可辨識的加密字串線索及 ZIP 或原始檔內可解析的 PEM 憑證。型號和版本由人填入，沒有核實是否為實機安裝版本。加密字串不代表實際使用，掃不到也不代表沒有；不做病毒檢測、簽章驗證或 PQC 合格判定。可接續以 `pack` 與 `export-cbom` 建立部分清單，**韌體檔及真實報告勿上傳公開 GitHub**。
+
+既有的 `cert` 離線讀取憑證。**v0.4 的安全限制**仍要求主動 `probe` 同時提供 `--active-lab` 與本機 `--allowlist lab-allowlist.txt`，清單每行只能寫一個允許的實驗室 IP；目標必須是清單中的非公開 IP，不能用網域名稱或網段。這能降低打錯目標的機會，不能代替現場授權與安全審查。測試用法見上方英文指令；真實 IP 與輸出報告不要上傳到公開 GitHub。v0.2 的 `pack` 與 v0.3 的 `export-cbom` 仍是離線功能，將證據包轉為 CycloneDX 1.7 JSON 格式的「部分加密物料清單」：
 
 ```sh
 ot-pqc export-cbom evidence-pack.json --output cbom.json
 ```
 
-清單分開標示設備與韌體；只依輸入證據記錄憑證、單次 TLS 連線和 SSH 公告資訊。手動提供的憑證不等於已證實安裝於設備；SSH 公告不等於完成協商；TLS cipher 也不能推定金鑰交換群組。總體 PQC 狀態仍為 `unknown`（未知）。韌體簽章、更新機制、私鑰與專用通訊協定尚未檢查，不能把這份部分清單當成完整 CBOM 或 PQC 認證。
+清單分開標示設備與韌體；只依輸入證據記錄憑證、單次 TLS 連線、SSH 公告資訊及韌體檔案本身的指紋與線索。手動提供或在更新包找到的憑證不等於已證實安裝於設備；SSH 公告不等於完成協商；TLS cipher 也不能推定金鑰交換群組。總體 PQC 狀態仍為 `unknown`（未知）。韌體簽章、更新機制、私鑰與專用通訊協定尚未檢查，不能把這份部分清單當成完整 CBOM 或 PQC 認證。
 
 可用 `--vendor-statement` 加入 UTF-8 廠商說明文字檔，狀態固定為「未驗證」；`--vendor-document` 只記錄文件檔名、大小與指紋，**不會解析 PDF**。廠商文字與工具觀察分開存放，檔案指紋不能證明文件真實或內容正確。沒有 TLS／SSH 觀察，代表這次未提供觀察資料，不能推論設備不支援該介面。包含實際設備資訊的證據包請勿直接公開。
 
