@@ -1,6 +1,6 @@
 # OT PQC Evidence
 
-An early, evidence-first cryptographic inventory for **one operator-identified industrial device and firmware version**. Version 0.6.0 adds bounded ZIP-in-CMS detection, extraction of certificates carried in parseable DER CMS SignedData, an opt-in single nested ZIP inspection, and unverified package-version/product-ID claims. The existing single-connection lab probes and partial CycloneDX 1.7 CBOM export remain available. The pack's `overall_pqc_readiness` remains `unknown`: package bytes, certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
+An early, evidence-first cryptographic inventory for **one operator-identified industrial device and firmware version**. Version 0.7.0 adds an offline comparison of two firmware observation reports for the same operator-identified asset and model. The v0.6 bounded firmware inspection, single-connection lab probes, and partial CycloneDX 1.7 CBOM export remain available. The pack's and comparison's `overall_pqc_readiness` remain `unknown`: package bytes, certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
 
 This is not a vulnerability scanner, a certification, or a production OT assessment.
 
@@ -60,6 +60,25 @@ Two files downloaded from official Schneider Electric pages were inspected local
 
 The Link150 outer ZIP contains both a firmware delivery ZIP and a desktop mass-upgrade-tool ZIP; nested ZIPs are skipped unless selected. Selecting `005.003.007/Link150_delivery_Package_V005.003.007.zip` inventories five inner files, including `gateway.bin` and `gateway.cms`. The two `.cms` files do not parse as DER CMS SignedData here; their extension alone does not establish their format or any signature claim. There were no recognized crypto-string leads or parseable certificates in this selected package. The operator did not supply a vendor checksum to the command for these checks, so vendor integrity was not verified. The proprietary files and local reports are not in this repository. These public-file checks say nothing about malware absence or device PQC readiness.
 
+## Compare two firmware reports offline (v0.7)
+
+Scan **two versions of the same operator-identified device** separately, assigning the same asset ID/model and the appropriate version labels. Then compare their local reports:
+
+```sh
+ot-pqc firmware ./firmware-inputs/gateway-v1.bin \
+  --asset-id LAB-01 --model Gateway-A --firmware 1.0 \
+  --output gateway-v1-report.json
+ot-pqc firmware ./firmware-inputs/gateway-v2.bin \
+  --asset-id LAB-01 --model Gateway-A --firmware 1.1 \
+  --output gateway-v2-report.json
+ot-pqc compare-firmware gateway-v1-report.json gateway-v2-report.json \
+  --output comparison.json
+```
+
+The comparison requires two distinct v0.1 **firmware** reports with matching operator-entered asset ID and model, and different version labels. It shows the two reported firmware file SHA-256 hashes; crypto-string **names** observed in only one report; embedded certificate DER SHA-256 fingerprints observed in only one; and ZIP member name/declared-size pairs observed in only one. It retains each source report's SHA-256, timestamp, unverified JSON metadata claims, selected nested ZIP and coverage details. A warning appears if the selection or recognized format differs, either scan skipped members or truncated findings, an older ZIP report lacks inventory, or different version labels have an identical reported file hash. This command reads reports only: it does not re-read firmware files, make network connections, or verify the contents of either report. Both input reports and output can contain sensitive subjects, product IDs, and filenames.
+
+**“Observed only in v1” does not mean “removed in v2.”** A string can be hidden in an encrypted, oversized, or otherwise uninspected member; even a string observed in both versions does not prove the device executes that code. Matching report hashes identify supplied report bytes, not vendor authenticity. A changed certificate fingerprint does not establish a changed signing key or a valid signature. The comparison is an engineering review queue, not a security score, verified device upgrade, or PQC readiness verdict. The two public files above are **different products** and must not be compared as versions of one device. No real same-device two-version validation has been completed yet.
+
 ## Install and try
 
 Requires Python 3.11+ and the [`cryptography`](https://github.com/pyca/cryptography) package.
@@ -118,7 +137,7 @@ After creating a v0.2 evidence pack, run this offline command (no connection to 
 ot-pqc export-cbom evidence-pack.json --output cbom.json
 ```
 
-The output uses [CycloneDX 1.7 JSON](https://cyclonedx.org/docs/1.7/json/). It lists the **operator-identified physical device and firmware separately**, and creates cryptographic assets only from the supplied observations: X.509 certificates supplied locally, presented in TLS or parseable in a supplied firmware package; one TLS protocol entry per observed connection; and one SSH protocol entry per observed advertisement. A certificate found in a file is labelled as such: its presence on the device has not been proven. If a firmware file was inspected, its file hashes appear on the firmware component, with an explicit warning that authenticity and deployment are not verified. Candidate crypto strings appear as unverified properties, never as proven cryptographic assets. Identical certificate DER hashes are consolidated. A TLS cipher suite is recorded without claiming a negotiated TLS KEM/group. SSH algorithm names are recorded as **advertised only**, not as negotiated algorithms or verified implementations. The cryptographic asset list is necessarily incomplete.
+The output uses [CycloneDX 1.7 JSON](https://cyclonedx.org/docs/1.7/json/). It lists the **operator-identified physical device and firmware separately**, and creates cryptographic assets only from the supplied observations: X.509 certificates supplied locally, presented in TLS or parseable in a supplied firmware package; one TLS protocol entry per observed connection; and one SSH protocol entry per observed advertisement. A certificate found in a file is labelled as such: its presence on the device has not been proven. If a firmware file was inspected, its file hashes appear on the firmware component, with an explicit warning that authenticity and deployment are not verified. Candidate crypto strings appear as unverified properties, never as proven cryptographic assets. Identical certificate DER hashes are consolidated. A TLS cipher suite is recorded without claiming a negotiated TLS KEM/group. SSH algorithm names are recorded as **advertised only**, not as negotiated algorithms or verified implementations. The cryptographic asset list is necessarily incomplete. `compare-firmware` writes a separate comparison JSON; it is not a CycloneDX CBOM.
 
 Custom `ot-pqc:*` properties retain observation roles, report filename/hash/timestamp, unknown areas, and the input pack's SHA-256. Vendor statements and documents contribute **unverified source references only**; their contents do not become cryptographic assets or readiness findings. A certificate's full DER SHA-256 is stored as a component hash; CycloneDX's `certificateProperties.fingerprint` is left unset because that field describes a different fingerprint calculation. File hashes do not authenticate supplied reports, model/firmware identity, or vendor claims. Keep the original pack and source files for review. The export can contain internal asset IDs, endpoint names and certificate subjects, so inspect it before sharing. This version does not compare firmware versions, verify vendor identity, or import other scanners' output.
 
@@ -136,6 +155,8 @@ ot-pqc export-cbom evidence-pack.json --output cbom.json
 
 清單分開標示設備與韌體；只依輸入證據記錄憑證、單次 TLS 連線、SSH 公告資訊及韌體檔案本身的指紋與線索。手動提供或在更新包找到的憑證不等於已證實安裝於設備；SSH 公告不等於完成協商；TLS cipher 也不能推定金鑰交換群組。總體 PQC 狀態仍為 `unknown`（未知）。韌體簽章、更新機制、私鑰與專用通訊協定尚未檢查，不能把這份部分清單當成完整 CBOM 或 PQC 認證。
 
+**v0.7 版本差異比對**：先用上方 `firmware` 指令分別產生同一設備的舊版、新版報告，再執行 `ot-pqc compare-firmware 舊版報告.json 新版報告.json --output comparison.json`。設備代號與型號必須相同，版本標籤必須不同。輸出會列出只在其中一份報告看到的加密字串名稱、憑證指紋、ZIP 成員名稱與宣告大小，並提醒哪一次有跳過檔案或截斷結果。**「新版沒看到」不能解讀成「新版已移除」**；比較指令不會重掃原始韌體、驗證廠商簽章或判定 PQC 狀態。目前尚無同一設備兩個真實版本的實測驗證。
+
 可用 `--vendor-statement` 加入 UTF-8 廠商說明文字檔，狀態固定為「未驗證」；`--vendor-document` 只記錄文件檔名、大小與指紋，**不會解析 PDF**。廠商文字與工具觀察分開存放，檔案指紋不能證明文件真實或內容正確。沒有 TLS／SSH 觀察，代表這次未提供觀察資料，不能推論設備不支援該介面。包含實際設備資訊的證據包請勿直接公開。
 
 ### 這能幫設備廠做什麼？
@@ -144,6 +165,6 @@ ot-pqc export-cbom evidence-pack.json --output cbom.json
 
 ## Scope
 
-The next candidate is version-to-version comparison and importing approved scanner exports. We will validate the evidence-pack and partial-CBOM workflow with device engineers before making broader readiness claims. This project does not bundle or claim to replace [testssl.sh](https://github.com/testssl/testssl.sh), [ssh-audit](https://github.com/jtesta/ssh-audit), or [pqcutils](https://github.com/anvilsecure/pqcutils).
+The next candidate is importing approved scanner exports and testing version comparisons on two real versions of one product. We will validate the evidence-pack and partial-CBOM workflow with device engineers before making broader readiness claims. This project does not bundle or claim to replace [testssl.sh](https://github.com/testssl/testssl.sh), [ssh-audit](https://github.com/jtesta/ssh-audit), or [pqcutils](https://github.com/anvilsecure/pqcutils).
 
 Security and responsible disclosure: [SECURITY.md](SECURITY.md). License: [MIT](LICENSE).

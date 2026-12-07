@@ -50,7 +50,7 @@ def _report_entry(path: Path) -> tuple[dict[str, str], dict[str, Any]]:
     data = _read_bounded(path, REPORT_LIMIT)
     try:
         document = json.loads(data.decode("utf-8-sig"))
-    except (UnicodeError, json.JSONDecodeError) as exc:
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ProbeError(f"Invalid UTF-8 JSON report {path}: {exc}") from exc
     if not isinstance(document, dict) or document.get("schema_version") != "0.1":
         raise ProbeError(f"{path} must be a v0.1 observation report")
