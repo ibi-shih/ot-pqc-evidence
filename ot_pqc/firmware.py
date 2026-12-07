@@ -28,8 +28,8 @@ from .scanner import ProbeError, certificate_observation
 FILE_LIMIT = 1024 * 1024 * 1024
 BUFFER_LIMIT = 64 * 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
-MEMBER_LIMIT = 8 * 1024 * 1024
-EXPANDED_LIMIT = 64 * 1024 * 1024
+MEMBER_LIMIT = 256 * 1024 * 1024
+EXPANDED_LIMIT = 512 * 1024 * 1024
 MEMBER_COUNT_LIMIT = 128
 RATIO_LIMIT = 100
 CERT_LIMIT = 16
@@ -221,9 +221,9 @@ def scan_firmware_file(
                 invalid_pem_count += 1
             offset = end
 
-    def inspect_archive(payload: bytes, prefix: str, *, selected: str | None = None) -> None:
+    def inspect_archive(payload: Any, prefix: str, *, selected: str | None = None) -> None:
         nonlocal total_expanded, member_count
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        with zipfile.ZipFile(io.BytesIO(payload) if isinstance(payload, bytes) else payload) as archive:
             members = archive.infolist()
             member_count += len(members)
             if member_count > MEMBER_COUNT_LIMIT:
@@ -246,20 +246,37 @@ def scan_firmware_file(
                 elif info.file_size < 0:
                     reason = "invalid_member_size"
                 elif info.file_size > MEMBER_LIMIT:
-                    reason = "member_over_8_MiB"
+                    reason = "member_over_256_MiB"
                 elif info.file_size > RATIO_LIMIT * max(1, info.compress_size):
                     reason = "compression_ratio_over_100"
                 elif total_expanded + info.file_size > EXPANDED_LIMIT:
-                    reason = "total_expansion_over_64_MiB"
+                    reason = "total_expansion_over_512_MiB"
                 if reason:
                     if selected == info.filename:
                         raise ProbeError(f"Selected ZIP member cannot be inspected: {reason}")
                     skipped.append({"member": location, "reason": reason})
                     continue
+                if info.file_size > BUFFER_LIMIT:
+                    mh256, mh512 = hashlib.sha256(), hashlib.sha512()
+                    count = 0
+                    with archive.open(info) as handle:
+                        while chunk := handle.read(CHUNK_SIZE):
+                            count += len(chunk)
+                            if count > info.file_size or count > MEMBER_LIMIT:
+                                raise ProbeError("ZIP member exceeds bounded size")
+                            mh256.update(chunk)
+                            mh512.update(chunk)
+                    if count != info.file_size:
+                        raise ProbeError("ZIP member size differs from bounded read")
+                    total_expanded += count
+                    member_inventory[-1].update(sha256=mh256.hexdigest(), sha512=mh512.hexdigest(), inspection_mode="hash_only")
+                    skipped.append({"member": location, "reason": "large_member_hash_only_parser_pending"})
+                    continue
                 with archive.open(info) as handle:
-                    member_bytes = handle.read(MEMBER_LIMIT + 1)
+                    member_bytes = handle.read(BUFFER_LIMIT + 1)
                 if len(member_bytes) > MEMBER_LIMIT or len(member_bytes) != info.file_size:
                     raise ProbeError("ZIP member size differs from bounded read")
+                member_inventory[-1].update(sha256=hashlib.sha256(member_bytes).hexdigest(), sha512=hashlib.sha512(member_bytes).hexdigest(), header_format_hint=detect_header(member_bytes[:4096]))
                 total_expanded += len(member_bytes)
                 nested = zipfile.is_zipfile(io.BytesIO(member_bytes))
                 if selected == info.filename:
@@ -271,21 +288,20 @@ def scan_firmware_file(
                 else:
                     inspect(member_bytes, location)
 
-    if size > BUFFER_LIMIT:
-        if select_member is not None:
-            raise ProbeError("Selected member not supported for large-file baseline")
-        skipped.append({"member": _display_name(path.name), "reason": "large_file_hash_only_parser_pending"})
+
     cms_candidate = size <= BUFFER_LIMIT and data.startswith(b"\x30") and CMS_OID in data[:64]
-    is_zip = size <= BUFFER_LIMIT and zipfile.is_zipfile(io.BytesIO(data))
+    is_zip = zipfile.is_zipfile(path) if size > BUFFER_LIMIT else zipfile.is_zipfile(io.BytesIO(data))
     if size <= BUFFER_LIMIT and data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) and not is_zip:
         raise ProbeError("Cannot safely inspect ZIP: invalid archive")
+    if size > BUFFER_LIMIT and not is_zip:
+        skipped.append({"member": _display_name(path.name), "reason": "large_file_hash_only_parser_pending"})
     if select_member is not None and not is_zip:
         raise ProbeError("--select-member requires a ZIP container")
     try:
         if is_zip:
             if cms_candidate:
                 inspect_cms(data, _display_name(path.name))
-            inspect_archive(data, "", selected=select_member)
+            inspect_archive(path if size > BUFFER_LIMIT else data, "", selected=select_member)
         elif size <= BUFFER_LIMIT:
             inspect(data, _display_name(path.name))
     except (zipfile.BadZipFile, RuntimeError, EOFError, OSError, ValueError,
@@ -304,7 +320,7 @@ def scan_firmware_file(
         "header_format_hint": detect_header(data[:4096]),
         "header_hint_verified": False,
         "hash_bytes_read": size,
-        "inspection_mode": "hash_only" if size > BUFFER_LIMIT else "bounded_static",
+        "inspection_mode": "hash_only" if size > BUFFER_LIMIT and not is_zip else "bounded_static",
         "file_extension": path.suffix.lower(),
         "inspected_regions": inspected, "skipped_members": skipped,
         "selected_member": _display_name(select_member) if select_member is not None else None,
