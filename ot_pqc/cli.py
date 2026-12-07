@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from .cbom import export_cbom, load_pack
+from .compare import compare_firmware_reports
 from .firmware import scan_firmware_file
 from .pack import build_pack
 from .scanner import ProbeError, probe_ssh, probe_tls, report, scan_certificate_file
@@ -46,6 +47,10 @@ def build_parser():
     cbom = sub.add_parser("export-cbom", help="Export a partial CycloneDX 1.7 CBOM offline")
     cbom.add_argument("evidence_pack", type=Path, help="Local v0.2 evidence pack")
     cbom.add_argument("--output", type=Path, help="Write JSON to path instead of stdout")
+    comparison = sub.add_parser("compare-firmware", help="Compare two offline firmware reports")
+    comparison.add_argument("before", type=Path, help="Older v0.1 firmware observation report")
+    comparison.add_argument("after", type=Path, help="Newer v0.1 firmware observation report")
+    comparison.add_argument("--output", type=Path, help="Write JSON to path instead of stdout")
     for cmd in (cert, firmware, probe):
         cmd.add_argument("--asset-id", required=True)
         cmd.add_argument("--model", required=True)
@@ -57,7 +62,11 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
-        if args.command == "export-cbom":
+        if args.command == "compare-firmware":
+            if args.output and args.output.resolve() in (args.before.resolve(), args.after.resolve()):
+                raise ProbeError("Output path must not overwrite an input file")
+            result = compare_firmware_reports(args.before, args.after)
+        elif args.command == "export-cbom":
             if args.output and args.output.resolve() == args.evidence_pack.resolve():
                 raise ProbeError("Output path must not overwrite an input file")
             packed, digest = load_pack(args.evidence_pack)
