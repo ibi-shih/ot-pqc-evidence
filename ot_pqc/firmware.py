@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
 
+from .formats import detect_header
 from .scanner import ProbeError, certificate_observation
 
 
@@ -280,6 +281,9 @@ def scan_firmware_file(
         "operator_supplied_hash_matches": matched,
         "file_format": ("cms_signeddata_with_zip" if is_cms else "zip") if is_zip
                        else ("cms_signeddata" if is_cms else "raw_or_opaque_binary"),
+        "header_format_hint": detect_header(data[:4096]),
+        "header_hint_verified": False,
+        "file_extension": path.suffix.lower(),
         "inspected_regions": inspected, "skipped_members": skipped,
         "selected_member": _display_name(select_member) if select_member is not None else None,
         "member_inventory": member_inventory, "cms_objects": cms_objects,
