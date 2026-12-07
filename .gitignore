@@ -10,3 +10,6 @@ cert.json
 evidence-pack.json
 cbom.json
 lab-allowlist.txt
+firmware-inputs/
+firmware-report.json
+firmware-pack.json
