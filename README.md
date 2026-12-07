@@ -1,6 +1,6 @@
 # OT PQC Evidence
 
-An early, evidence-first cryptographic inventory for **one operator-identified industrial device and firmware version**. Version 0.5.0 adds bounded offline inspection of an operator-supplied firmware/update file. The existing single-connection lab probes and partial CycloneDX 1.7 CBOM export remain available. The pack's `overall_pqc_readiness` remains `unknown`: package bytes, certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
+An early, evidence-first cryptographic inventory for **one operator-identified industrial device and firmware version**. Version 0.6.0 adds bounded ZIP-in-CMS detection, extraction of certificates carried in parseable DER CMS SignedData, an opt-in single nested ZIP inspection, and unverified package-version/product-ID claims. The existing single-connection lab probes and partial CycloneDX 1.7 CBOM export remain available. The pack's `overall_pqc_readiness` remains `unknown`: package bytes, certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
 
 This is not a vulnerability scanner, a certification, or a production OT assessment.
 
@@ -9,7 +9,7 @@ This is not a vulnerability scanner, a certification, or a production OT assessm
 | Local PEM/DER X.509 certificate | Leaf public-key family, certificate signature OID, fingerprint | Where used, trust chain, firmware signing |
 | One TLS connection | TLS version, cipher name, leaf certificate | Negotiated TLS KEM/group, other device interfaces |
 | One SSH connection | Server's advertised KEX and host-key algorithm names | Negotiated KEX, authentication, other configurations |
-| One local firmware/update file | File SHA-256/SHA-512, limited ASCII crypto-string leads and embedded PEM X.509 certificates (raw bytes or bounded ZIP members) | Whether it is authentic, installed, executed, malware-free or PQC-ready; firmware signature and update process |
+| One local firmware/update file | File SHA-256/SHA-512, bounded ZIP member inventory, limited string leads, PEM certificates, certificates carried in parseable DER CMS, and unverified JSON metadata claims | Whether it is authentic, installed, executed, malware-free or PQC-ready; firmware signature and update process |
 
 SSH KEX names containing `mlkem`, `ml-kem`, `sntrup`, or `kyber` are reported as *advertised PQC-family names*. This does not prove a completed PQC exchange, a standard-compliant implementation, or a secure device. A missing advertised name only describes the observed handshake.
 
@@ -19,7 +19,7 @@ For a device maker or system integrator beginning a PQC review, this tool create
 
 The intended workflow has not yet been validated with external industrial-device engineers. We welcome feedback on whether this record is useful in a real lab review.
 
-## Inspect a vendor-supplied firmware file offline (v0.5)
+## Inspect a vendor-supplied firmware file offline (v0.6)
 
 Download a firmware or update package through a source you are permitted to use, check its terms, and keep the original file private. The command below **does not fetch a URL, execute the firmware, connect to a device, or extract files to disk**. The model and version are entered by the operator and are not inferred or verified from the binary.
 
@@ -32,7 +32,18 @@ ot-pqc firmware ./firmware-inputs/vendor-update.bin \
 
 `vendor.example` and the filename are placeholders. If the vendor publishes a checksum, you can add `--expected-sha256 HEX` or `--expected-sha512 HEX` to reject a local file that does not match the value you supply. The tool does not verify that the URL or checksum really belongs to the vendor. URLs with credentials, query strings or fragments are rejected to avoid putting tokens in reports.
 
-The input is limited to 64 MiB. Ordinary raw/opaque files are searched as bytes; ZIP packages are inspected without disk extraction, up to 128 entries, 8 MiB per entry and 64 MiB total expanded data. Oversized, encrypted, unsupported-compression or high-compression members are reported as skipped. Nested archives, other compression formats, DER certificates buried inside binaries, firmware signatures and executable code paths are not decoded. Each recognized library/algorithm string is **only a candidate lead**; even an `ml-kem` string does not show that the algorithm is implemented correctly or used by the device. Only parseable embedded PEM certificates are listed as certificates, without claiming they are installed or trusted. Zero findings can also mean that the package is opaque, encrypted or uses unsupported formats. This is not an antivirus scan.
+The input is limited to 64 MiB. Ordinary raw/opaque files are searched as bytes; ZIP packages, including a ZIP within a DER CMS SignedData file, are inspected without disk extraction. The combined limit is 128 ZIP entries across both layers, 8 MiB per entry, 64 MiB total expanded data, and a compression ratio no greater than 100:1. Oversized, encrypted, unsupported-compression or high-compression members are reported as skipped. The ZIP inventory lists filenames and declared uncompressed sizes; skipped entries are **not inspected**. JSON `firmwareMetadata`/`dataPackage` version and product IDs are copied as **unverified package claims**, not verified device identity. A readable CMS object can supply X.509 certificates, but their presence does not identify a verified signer or validate the signature, its coverage of a ZIP/payload, the trust chain, or installation.
+
+Nested ZIP files are listed and skipped by default. To inspect **one exact top-level member** when you know it is the device firmware delivery package, run a separate command:
+
+```sh
+ot-pqc firmware ./firmware-inputs/vendor-bundle.zip \
+  --select-member 'delivery/firmware-package.zip' \
+  --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 \
+  --output selected-package-report.json
+```
+
+The selected member must be one readable ZIP within the limits; only one nested layer is inspected. Desktop updater programs in other nested ZIPs remain uninspected. Other compression formats, DER certificates hidden in arbitrary binaries, firmware signatures and executable code paths are not decoded. Each recognized library/algorithm string is **only a candidate lead**; even an `ml-kem` string does not show that the algorithm is implemented correctly or used by the device. Zero findings can also mean that the package is opaque, encrypted or uses unsupported formats. This is not an antivirus scan.
 
 To combine with other observations for the **same operator-entered asset, model and firmware version**, run:
 
@@ -41,11 +52,13 @@ ot-pqc pack firmware-report.json --output firmware-pack.json
 ot-pqc export-cbom firmware-pack.json --output cbom.json
 ```
 
-The partial CBOM records the supplied file hashes on the firmware component and marks strings as unverified leads. Embedded certificates are recorded with an explicit supplied-file role; they do not prove deployment. One pack accepts one firmware file inspection. Older v0.2 packs without firmware inspection remain readable and are treated as **firmware not observed**. Real firmware, allowlists and reports can contain sensitive or proprietary data; keep them out of the public repository.
+The partial CBOM records the supplied file hashes on the firmware component and marks strings and metadata as unverified leads. Embedded PEM certificates and CMS-carried certificates have distinct unverified roles; they do not prove deployment or signature validity. One pack accepts one firmware file inspection. Older v0.2 packs without firmware inspection remain readable and are treated as **firmware not observed**. Real firmware, allowlists and reports can contain sensitive or proprietary data; keep them out of the public repository.
 
 ### Public-file check (2026-12-07)
 
-Two files downloaded from official Schneider Electric pages were inspected locally, without running them or committing the binaries: [Modicon Edge I/O NTS EIP/Modbus firmware](https://www.se.com/uk/en/download/document/NTSNEC1200_FW/) (`edgeio_nts_nim_eipmodbus_1.1.0.667.sedps`, 14,355,723 bytes) and [Link150 firmware update v5.3.7](https://www.se.com/in/en/download/document/FW_v5-3-7/) (`005.003.007.zip`, 10,417,327 bytes). The first was an opaque binary to this parser; the ZIP had three inspected members. Both yielded file hashes but **no recognized crypto-string lead or embedded PEM certificate**. These results demonstrate limited format coverage; they say nothing about the devices' cryptography, malware state or PQC readiness. The operator did not supply a vendor checksum to the command for these checks, so vendor integrity was not verified. The proprietary files and local reports are not in this repository.
+Two files downloaded from official Schneider Electric pages were inspected locally, without running them or committing the binaries: [Modicon Edge I/O NTS EIP/Modbus firmware](https://www.se.com/uk/en/download/document/NTSNEC1200_FW/) (`edgeio_nts_nim_eipmodbus_1.1.0.667.sedps`, 14,355,723 bytes) and [Link150 firmware update v5.3.7](https://www.se.com/in/en/download/document/FW_v5-3-7/) (`005.003.007.zip`, 10,417,327 bytes). **Correction to v0.5:** the `.sedps` file was not simply opaque. v0.6 recognizes an outer DER CMS SignedData with four carried certificates and a readable ZIP with two JSON metadata entries claiming version `1.1.0.667` and product IDs `NTSNEC1200`/`NTSNEC1200H`. The 14.3 MiB `.img` member exceeds the 8 MiB inspection limit, so its internals are **not inspected**. This finding does **not** verify who signed the file, the CMS signature, whether the ZIP is signed, vendor authenticity, or which cryptography the installed device uses.
+
+The Link150 outer ZIP contains both a firmware delivery ZIP and a desktop mass-upgrade-tool ZIP; nested ZIPs are skipped unless selected. Selecting `005.003.007/Link150_delivery_Package_V005.003.007.zip` inventories five inner files, including `gateway.bin` and `gateway.cms`. The two `.cms` files do not parse as DER CMS SignedData here; their extension alone does not establish their format or any signature claim. There were no recognized crypto-string leads or parseable certificates in this selected package. The operator did not supply a vendor checksum to the command for these checks, so vendor integrity was not verified. The proprietary files and local reports are not in this repository. These public-file checks say nothing about malware absence or device PQC readiness.
 
 ## Install and try
 
@@ -111,7 +124,9 @@ Custom `ot-pqc:*` properties retain observation roles, report filename/hash/time
 
 ## 繁體中文
 
-**v0.5 韌體檔離線分析**：使用 `ot-pqc firmware ./firmware-inputs/vendor-update.bin --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output firmware-report.json`。檔案可為一般二進位檔或 ZIP 更新包；只記錄雜湊、可辨識的加密字串線索及 ZIP 或原始檔內可解析的 PEM 憑證。型號和版本由人填入，沒有核實是否為實機安裝版本。加密字串不代表實際使用，掃不到也不代表沒有；不做病毒檢測、簽章驗證或 PQC 合格判定。可接續以 `pack` 與 `export-cbom` 建立部分清單，**韌體檔及真實報告勿上傳公開 GitHub**。
+**v0.6 韌體檔離線分析**：使用 `ot-pqc firmware ./firmware-inputs/vendor-update.bin --asset-id LAB-01 --model Gateway-A --firmware 1.2.3 --output firmware-report.json`。除了原本的檔案雜湊、字串線索及 PEM 憑證，現在可看出藏在 DER CMS 資料中的 ZIP、CMS 內附憑證與 ZIP 內的版本／產品 ID 欄位；這些欄位都標為**未驗證**。ZIP 中若還有更新包，可用 `--select-member '資料夾/韌體包.zip'` 指定一個內層 ZIP 檢查，不會自動把升級工具混成設備韌體。找到 CMS 憑證不代表已驗證韌體簽章、簽署者或信任鏈；型號和實機版本仍由人填入。加密字串不代表實際使用，掃不到也不代表沒有；不做病毒檢測或 PQC 合格判定。可接續以 `pack` 與 `export-cbom` 建立部分清單，**韌體檔及真實報告勿上傳公開 GitHub**。
+
+這次用兩份設備商公開檔案測試：一份以前誤判為不透明的 `.sedps`，現在可列出 4 張 CMS 內附憑證與兩筆宣稱版本 `1.1.0.667` 的 JSON；內部 `.img` 超過單一檔案大小限制而跳過。另一份 Link150 ZIP 可指定進入韌體交付包，看到 `gateway.bin` 等檔案；`.cms` 副檔名不能單憑名稱當作有效簽章。這些都不是設備已安裝、沒有病毒、或已支援 PQC 的證明。
 
 既有的 `cert` 離線讀取憑證。**v0.4 的安全限制**仍要求主動 `probe` 同時提供 `--active-lab` 與本機 `--allowlist lab-allowlist.txt`，清單每行只能寫一個允許的實驗室 IP；目標必須是清單中的非公開 IP，不能用網域名稱或網段。這能降低打錯目標的機會，不能代替現場授權與安全審查。測試用法見上方英文指令；真實 IP 與輸出報告不要上傳到公開 GitHub。v0.2 的 `pack` 與 v0.3 的 `export-cbom` 仍是離線功能，將證據包轉為 CycloneDX 1.7 JSON 格式的「部分加密物料清單」：
 

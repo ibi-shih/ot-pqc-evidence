@@ -1,7 +1,7 @@
 """Bounded, offline inspection of an operator-supplied firmware/update file.
 
-Only exact file hashes, parseable PEM certificates, and candidate ASCII strings
-are reported. No code from the input is run, and no ZIP member is extracted.
+Only file hashes, bounded archive/metadata observations, parseable certificates,
+and candidate ASCII strings are reported. Input code is never run or extracted.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import io
+import json
 import re
 import stat
 import zlib
@@ -16,6 +17,9 @@ import zipfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
 
 from .scanner import ProbeError, certificate_observation
 
@@ -29,6 +33,9 @@ CERT_LIMIT = 16
 PEM_CANDIDATE_LIMIT = 64
 CERT_BYTES_LIMIT = 1024 * 1024
 MARKER_HIT_LIMIT = 64
+METADATA_LIMIT = 1024 * 1024
+METADATA_CLAIMS_LIMIT = 16
+CMS_OID = b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02"
 MARKERS = re.compile(
     rb"(?<![A-Za-z0-9_])(?:openssl|libcrypto|mbedtls|wolfssl|liboqs|"
     rb"ml[-_]?kem|ml[-_]?dsa|kyber|dilithium|ecdsa|ed25519|rsa-pss|rsaencryption)"
@@ -68,6 +75,7 @@ def _display_name(name: str) -> str:
 def scan_firmware_file(
     path: Path, *, source_url: str | None = None,
     expected_sha256: str | None = None, expected_sha512: str | None = None,
+    select_member: str | None = None,
 ) -> dict[str, Any]:
     """Inspect supplied bytes without network access, execution, or disk extraction."""
     source_url = _source_url(source_url)
@@ -90,11 +98,78 @@ def scan_firmware_file(
     pem_candidates = 0
     inspected = 0
     skipped: list[dict[str, str]] = []
+    member_inventory: list[dict[str, Any]] = []
+    cms_objects: list[dict[str, Any]] = []
+    metadata_claims: list[dict[str, Any]] = []
+    total_expanded = 0
+    member_count = 0
+
+    def inspect_cms(payload: bytes, location: str) -> bool:
+        """Read CMS-carried certificates; this does not check a signer or signature."""
+        nonlocal certificates_truncated
+        if not (payload.startswith(b"\x30") and CMS_OID in payload[:64]):
+            return False
+        try:
+            carried = pkcs7.load_der_pkcs7_certificates(payload)
+        except (ValueError, TypeError, UnsupportedAlgorithm):
+            skipped.append({"member": location, "reason": "cms_signeddata_not_decoded"})
+            return True
+        cms_objects.append({
+            "location": location, "certificates_carried": len(carried),
+            "signature_verified": False,
+        })
+        for cert in carried:
+            if len(certificates) >= CERT_LIMIT:
+                certificates_truncated = True
+                break
+            observed = certificate_observation(cert.public_bytes(Encoding.DER), location)
+            observed["kind"] = "embedded_x509_certificate"
+            observed["evidence_role"] = "cms_carried_certificate_unverified"
+            observed["interpretation"] = (
+                "Carried in supplied CMS bytes; signer, signature, trust, "
+                "installation and use are not verified.")
+            certificates.append(observed)
+        return True
+
+    def inspect_metadata(payload: bytes, location: str) -> None:
+        """Copy small, explicitly unverified claims from recognizable JSON metadata."""
+        if not location.lower().endswith(".json") or len(payload) > METADATA_LIMIT:
+            return
+        try:
+            obj = json.loads(payload)
+        except (ValueError, RecursionError, UnicodeError):
+            return
+        if not isinstance(obj, dict):
+            return
+        for key in ("firmwareMetadata", "dataPackage"):
+            detail = obj.get(key)
+            if not isinstance(detail, dict) or len(metadata_claims) >= METADATA_CLAIMS_LIMIT:
+                continue
+            product = detail.get("productInfo") if key == "dataPackage" else detail
+            if not isinstance(product, dict):
+                product = detail
+            version = product.get("version")
+            ids = product.get("productId")
+            product_ids = (
+                [x["id"][:100] for x in ids[:16]
+                 if isinstance(x, dict) and isinstance(x.get("id"), str)
+                 and x["id"][:100] and x["id"][:100].isprintable()]
+                if isinstance(ids, list) else []
+            )
+            if not isinstance(version, str) or not version or not version[:100].isprintable():
+                continue
+            metadata_claims.append({
+                "location": location, "version": version[:100],
+                "product_ids": product_ids,
+                "verification_status": "unverified_package_metadata",
+            })
 
     def inspect(payload: bytes, location: str) -> None:
         nonlocal inspected, invalid_pem_count, markers_truncated, certificates_truncated
         nonlocal pem_candidates
         inspected += 1
+        inspect_cms(payload, location)
+        inspect_metadata(payload, location)
         for run in PRINTABLE_RUN.finditer(payload):
             for found in MARKERS.finditer(run.group()):
                 if len(markers) >= MARKER_HIT_LIMIT:
@@ -121,6 +196,7 @@ def scan_firmware_file(
             try:
                 cert = certificate_observation(payload[start:end], location)
                 cert["kind"] = "embedded_x509_certificate"
+                cert["evidence_role"] = "embedded_pem_certificate_unverified"
                 cert["interpretation"] = (
                     "Found in supplied file bytes; installation, trust and use are not verified.")
                 certificates.append(cert)
@@ -128,55 +204,86 @@ def scan_firmware_file(
                 invalid_pem_count += 1
             offset = end
 
-    is_zip = data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
-    if is_zip:
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                members = archive.infolist()
-                if len(members) > MEMBER_COUNT_LIMIT:
-                    raise ProbeError("ZIP has more than 128 members; no data was inspected")
-                total = 0
-                for info in members:
-                    location = _display_name(info.filename)
-                    if info.is_dir():
-                        continue
-                    reason = None
-                    if stat.S_ISLNK(info.external_attr >> 16):
-                        reason = "symlink"
-                    elif info.flag_bits & 1:
-                        reason = "encrypted_member"
-                    elif info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                        reason = "unsupported_compression"
-                    elif info.file_size < 0:
-                        reason = "invalid_member_size"
-                    elif info.file_size > MEMBER_LIMIT:
-                        reason = "member_over_8_MiB"
-                    elif info.file_size > RATIO_LIMIT * max(1, info.compress_size):
-                        reason = "compression_ratio_over_100"
-                    elif total + info.file_size > EXPANDED_LIMIT:
-                        reason = "total_expansion_over_64_MiB"
-                    if reason:
-                        skipped.append({"member": location, "reason": reason})
-                        continue
-                    with archive.open(info) as handle:
-                        payload = handle.read(MEMBER_LIMIT + 1)
-                    if len(payload) > MEMBER_LIMIT or len(payload) != info.file_size:
-                        raise ProbeError("ZIP member size differs from bounded read")
-                    total += len(payload)
-                    inspect(payload, location)
-        except (zipfile.BadZipFile, RuntimeError, EOFError, OSError, ValueError,
-                NotImplementedError, zlib.error) as exc:
-            raise ProbeError(f"Cannot safely inspect ZIP: {exc}") from exc
-    else:
-        inspect(data, path.name)
+    def inspect_archive(payload: bytes, prefix: str, *, selected: str | None = None) -> None:
+        nonlocal total_expanded, member_count
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            members = archive.infolist()
+            member_count += len(members)
+            if member_count > MEMBER_COUNT_LIMIT:
+                raise ProbeError("ZIP layers exceed 128 total members")
+            if selected is not None and sum(info.filename == selected and not info.is_dir()
+                                            for info in members) != 1:
+                raise ProbeError("Selected member must name exactly one top-level ZIP file")
+            for info in members:
+                if info.is_dir():
+                    continue
+                location = _display_name(prefix + info.filename)
+                member_inventory.append({"member": location, "size_bytes": info.file_size})
+                reason = None
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    reason = "symlink"
+                elif info.flag_bits & 1:
+                    reason = "encrypted_member"
+                elif info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    reason = "unsupported_compression"
+                elif info.file_size < 0:
+                    reason = "invalid_member_size"
+                elif info.file_size > MEMBER_LIMIT:
+                    reason = "member_over_8_MiB"
+                elif info.file_size > RATIO_LIMIT * max(1, info.compress_size):
+                    reason = "compression_ratio_over_100"
+                elif total_expanded + info.file_size > EXPANDED_LIMIT:
+                    reason = "total_expansion_over_64_MiB"
+                if reason:
+                    if selected == info.filename:
+                        raise ProbeError(f"Selected ZIP member cannot be inspected: {reason}")
+                    skipped.append({"member": location, "reason": reason})
+                    continue
+                with archive.open(info) as handle:
+                    member_bytes = handle.read(MEMBER_LIMIT + 1)
+                if len(member_bytes) > MEMBER_LIMIT or len(member_bytes) != info.file_size:
+                    raise ProbeError("ZIP member size differs from bounded read")
+                total_expanded += len(member_bytes)
+                nested = zipfile.is_zipfile(io.BytesIO(member_bytes))
+                if selected == info.filename:
+                    if not nested:
+                        raise ProbeError("Selected ZIP member is not a readable nested ZIP")
+                    inspect_archive(member_bytes, location + "!/")
+                elif nested or member_bytes.startswith(b"PK\x03\x04"):
+                    skipped.append({"member": location, "reason": "nested_archive_not_inspected"})
+                else:
+                    inspect(member_bytes, location)
 
+    cms_candidate = data.startswith(b"\x30") and CMS_OID in data[:64]
+    is_zip = zipfile.is_zipfile(io.BytesIO(data))
+    if data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) and not is_zip:
+        raise ProbeError("Cannot safely inspect ZIP: invalid archive")
+    if select_member is not None and not is_zip:
+        raise ProbeError("--select-member requires a ZIP container")
+    try:
+        if is_zip:
+            if cms_candidate:
+                inspect_cms(data, _display_name(path.name))
+            inspect_archive(data, "", selected=select_member)
+        else:
+            inspect(data, _display_name(path.name))
+    except (zipfile.BadZipFile, RuntimeError, EOFError, OSError, ValueError,
+            NotImplementedError, zlib.error) as exc:
+        raise ProbeError(f"Cannot safely inspect ZIP: {exc}") from exc
+
+    is_cms = bool(cms_candidate and any(
+        item["location"] == _display_name(path.name) for item in cms_objects))
     return {
         "kind": "firmware_file_inspection", "source": path.name,
         "source_url": source_url, "source_url_verified": False,
         "file_sha256": sha256, "file_sha512": sha512, "size_bytes": len(data),
         "operator_supplied_hash_matches": matched,
-        "file_format": "zip" if is_zip else "raw_or_opaque_binary",
+        "file_format": ("cms_signeddata_with_zip" if is_cms else "zip") if is_zip
+                       else ("cms_signeddata" if is_cms else "raw_or_opaque_binary"),
         "inspected_regions": inspected, "skipped_members": skipped,
+        "selected_member": _display_name(select_member) if select_member is not None else None,
+        "member_inventory": member_inventory, "cms_objects": cms_objects,
+        "package_metadata_claims": metadata_claims,
         "candidate_crypto_strings": [
             {"marker": marker, "location": location} for marker, location in sorted(markers)
         ],
@@ -187,6 +294,7 @@ def scan_firmware_file(
         "interpretation": (
             "Offline bytes only. Strings are leads, not proof of an implemented or used "
             "algorithm. A certificate in a supplied package is not proof it is installed. "
+            "CMS-carried certificates do not establish a valid signer or signature. "
             "No signature, vendor identity, malware absence, or PQC readiness is verified."
         ),
     }
