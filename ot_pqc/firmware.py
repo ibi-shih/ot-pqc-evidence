@@ -25,7 +25,9 @@ from .formats import detect_header
 from .scanner import ProbeError, certificate_observation
 
 
-FILE_LIMIT = 64 * 1024 * 1024
+FILE_LIMIT = 1024 * 1024 * 1024
+BUFFER_LIMIT = 64 * 1024 * 1024
+CHUNK_SIZE = 1024 * 1024
 MEMBER_LIMIT = 8 * 1024 * 1024
 EXPANDED_LIMIT = 64 * 1024 * 1024
 MEMBER_COUNT_LIMIT = 128
@@ -81,11 +83,25 @@ def scan_firmware_file(
     """Inspect supplied bytes without network access, execution, or disk extraction."""
     source_url = _source_url(source_url)
     with path.open("rb") as handle:
-        data = handle.read(FILE_LIMIT + 1)
-    if not data or len(data) > FILE_LIMIT:
-        raise ProbeError("Firmware file must be nonempty and at most 64 MiB")
-    sha256 = hashlib.sha256(data).hexdigest()
-    sha512 = hashlib.sha512(data).hexdigest()
+        before = path.stat()
+        if not 0 < before.st_size <= FILE_LIMIT:
+            raise ProbeError("Firmware file must be nonempty and at most 1 GiB")
+        h256, h512 = hashlib.sha256(), hashlib.sha512()
+        size = 0
+        head = bytearray()
+        while chunk := handle.read(CHUNK_SIZE):
+            size += len(chunk)
+            if size > FILE_LIMIT:
+                raise ProbeError("Firmware exceeds 1 GiB")
+            h256.update(chunk)
+            h512.update(chunk)
+            if len(head) < BUFFER_LIMIT:
+                head.extend(chunk[:BUFFER_LIMIT - len(head)])
+        after = path.stat()
+        if size != before.st_size or before.st_mtime_ns != after.st_mtime_ns or before.st_ino != after.st_ino:
+            raise ProbeError("Firmware changed during read")
+    data = bytes(head)
+    sha256, sha512 = h256.hexdigest(), h512.hexdigest()
     matched = {
         "sha256": _check_expected(expected_sha256, sha256, 64, "SHA-256"),
         "sha512": _check_expected(expected_sha512, sha512, 128, "SHA-512"),
@@ -255,9 +271,13 @@ def scan_firmware_file(
                 else:
                     inspect(member_bytes, location)
 
-    cms_candidate = data.startswith(b"\x30") and CMS_OID in data[:64]
-    is_zip = zipfile.is_zipfile(io.BytesIO(data))
-    if data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) and not is_zip:
+    if size > BUFFER_LIMIT:
+        if select_member is not None:
+            raise ProbeError("Selected member not supported for large-file baseline")
+        skipped.append({"member": _display_name(path.name), "reason": "large_file_hash_only_parser_pending"})
+    cms_candidate = size <= BUFFER_LIMIT and data.startswith(b"\x30") and CMS_OID in data[:64]
+    is_zip = size <= BUFFER_LIMIT and zipfile.is_zipfile(io.BytesIO(data))
+    if size <= BUFFER_LIMIT and data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) and not is_zip:
         raise ProbeError("Cannot safely inspect ZIP: invalid archive")
     if select_member is not None and not is_zip:
         raise ProbeError("--select-member requires a ZIP container")
@@ -266,7 +286,7 @@ def scan_firmware_file(
             if cms_candidate:
                 inspect_cms(data, _display_name(path.name))
             inspect_archive(data, "", selected=select_member)
-        else:
+        elif size <= BUFFER_LIMIT:
             inspect(data, _display_name(path.name))
     except (zipfile.BadZipFile, RuntimeError, EOFError, OSError, ValueError,
             NotImplementedError, zlib.error) as exc:
@@ -277,12 +297,14 @@ def scan_firmware_file(
     return {
         "kind": "firmware_file_inspection", "source": path.name,
         "source_url": source_url, "source_url_verified": False,
-        "file_sha256": sha256, "file_sha512": sha512, "size_bytes": len(data),
+        "file_sha256": sha256, "file_sha512": sha512, "size_bytes": size,
         "operator_supplied_hash_matches": matched,
         "file_format": ("cms_signeddata_with_zip" if is_cms else "zip") if is_zip
                        else ("cms_signeddata" if is_cms else "raw_or_opaque_binary"),
         "header_format_hint": detect_header(data[:4096]),
         "header_hint_verified": False,
+        "hash_bytes_read": size,
+        "inspection_mode": "hash_only" if size > BUFFER_LIMIT else "bounded_static",
         "file_extension": path.suffix.lower(),
         "inspected_regions": inspected, "skipped_members": skipped,
         "selected_member": _display_name(select_member) if select_member is not None else None,
