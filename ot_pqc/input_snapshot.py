@@ -19,6 +19,9 @@ from typing import BinaryIO, Iterator
 from .scanner import ProbeError
 
 
+_PATH_CTIME_COMPARABLE = os.name != "nt"
+
+
 class _SnapshotReader:
     """Read-only parser view; do not let ZIP sniffing swallow storage errors."""
 
@@ -62,6 +65,14 @@ def _fingerprint(info: os.stat_result) -> tuple:
             getattr(info, "st_file_attributes", 0))
 
 
+def _path_fingerprint(info: os.stat_result) -> tuple:
+    # Windows lstat and fstat can give different meanings to ctime. Keep
+    # ctime in same-API before/after checks; never equate it across APIs.
+    # https://github.com/python/cpython/issues/157671
+    values = _fingerprint(info)
+    return values if _PATH_CTIME_COMPARABLE else values[:5] + (None,) + values[6:]
+
+
 def _regular_file(info: os.stat_result) -> bool:
     # Windows junctions/symlinks and other leaf reparse points are excluded.
     return (stat.S_ISREG(info.st_mode)
@@ -89,10 +100,10 @@ def capture_input(
                  | getattr(os, "O_CLOEXEC", 0))
         descriptor = os.open(path, flags)
         before = os.fstat(descriptor)
-        if not _regular_file(before) or _fingerprint(before_path) != _fingerprint(before):
+        if not _regular_file(before) or _path_fingerprint(before_path) != _path_fingerprint(before):
             fields = ("device", "inode", "mode", "size", "mtime_ns", "ctime_ns", "attributes")
             changes = [name for name, left, right in
-                       zip(fields, _fingerprint(before_path), _fingerprint(before)) if left != right]
+                       zip(fields, _path_fingerprint(before_path), _path_fingerprint(before)) if left != right]
             raise ProbeError("Firmware changed before capture: " + ", ".join(changes))
         if not 0 < before.st_size <= file_limit:
             raise ProbeError("Firmware file must be nonempty and at most 1 GiB")
@@ -114,7 +125,8 @@ def capture_input(
             after = os.fstat(descriptor)
             after_path = path.lstat()
             if (size != before.st_size or _fingerprint(before) != _fingerprint(after)
-                    or _fingerprint(after) != _fingerprint(after_path)):
+                    or _fingerprint(before_path) != _fingerprint(after_path)
+                    or _path_fingerprint(after) != _path_fingerprint(after_path)):
                 raise ProbeError("Firmware changed during capture")
             private.flush()
             private.seek(0)

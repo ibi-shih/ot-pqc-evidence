@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ot_pqc import firmware
@@ -200,6 +201,46 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual(snapshot.sha256, hashlib.sha256(self.original).hexdigest())
                 self.assertEqual(snapshot.head, self.original[:128])
                 self.assertFalse(hasattr(snapshot.stream, "write"))
+
+    def test_unchanged_rewritten_path_is_not_falsely_rejected(self):
+        for i in range(20):
+            payload = ("openssl stable fixture " + str(i)).encode()
+            self.source.write_bytes(payload)
+            finding = firmware.scan_firmware_file(self.source)
+            self.assertEqual(finding["file_sha256"], hashlib.sha256(payload).hexdigest())
+
+    def test_windows_cross_api_ctime_difference_preserves_same_api_checks(self):
+        real_lstat, real_read = Path.lstat, os.read
+
+        def lstat(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if path != self.source:
+                return info
+            fields = ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns", "st_ctime_ns")
+            values = {key: getattr(info, key) for key in fields}
+            values["st_file_attributes"] = getattr(info, "st_file_attributes", 0)
+            values["st_ctime_ns"] += 1000000000
+            return SimpleNamespace(**values)
+
+        with patch("ot_pqc.input_snapshot._PATH_CTIME_COMPARABLE", False), \
+                patch.object(Path, "lstat", autospec=True, side_effect=lstat):
+            with self.capture() as snapshot:
+                self.assertEqual(snapshot.stream.read(), self.original)
+
+            changed = False
+
+            def truncate(fd, n):
+                nonlocal changed
+                chunk = real_read(fd, n)
+                if not changed:
+                    changed = True
+                    self.source.write_bytes(b"cut")
+                return chunk
+
+            with patch("ot_pqc.input_snapshot.os.read", side_effect=truncate):
+                with self.assertRaises(ProbeError):
+                    with self.capture():
+                        self.fail("copy-time checks must still reject changed input")
 
     def test_early_eof_is_rejected(self):
         real_read = os.read
