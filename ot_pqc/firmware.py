@@ -15,6 +15,7 @@ import stat
 import struct
 import zlib
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -23,6 +24,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
 
 from .formats import detect_header
+from .input_snapshot import InputSnapshot, capture_input
 from .embedded_material import locate_pqc_material
 from .pqc_material import recognize_mlkem_spki, recognize_mldsa_spki, recognize_slhdsa_spki
 from .scanner import ProbeError, certificate_observation
@@ -120,28 +122,23 @@ def scan_firmware_file(
     expected_sha256: str | None = None, expected_sha512: str | None = None,
     select_member: str | None = None,
 ) -> dict[str, Any]:
-    """Inspect supplied bytes without network access, execution, or disk extraction."""
+    """Inspect a private copy without network access, execution, or member extraction."""
     source_url = _source_url(source_url)
-    with path.open("rb") as handle:
-        before = path.stat()
-        if not 0 < before.st_size <= FILE_LIMIT:
-            raise ProbeError("Firmware file must be nonempty and at most 1 GiB")
-        h256, h512 = hashlib.sha256(), hashlib.sha512()
-        size = 0
-        head = bytearray()
-        while chunk := handle.read(CHUNK_SIZE):
-            size += len(chunk)
-            if size > FILE_LIMIT:
-                raise ProbeError("Firmware exceeds 1 GiB")
-            h256.update(chunk)
-            h512.update(chunk)
-            if len(head) < BUFFER_LIMIT:
-                head.extend(chunk[:BUFFER_LIMIT - len(head)])
-        after = path.stat()
-        if size != before.st_size or before.st_mtime_ns != after.st_mtime_ns or before.st_ino != after.st_ino:
-            raise ProbeError("Firmware changed during read")
-    data = bytes(head)
-    sha256, sha512 = h256.hexdigest(), h512.hexdigest()
+    with capture_input(path, file_limit=FILE_LIMIT, buffer_limit=BUFFER_LIMIT,
+                       chunk_size=CHUNK_SIZE) as snapshot:
+        return _scan_snapshot(snapshot, path, source_url=source_url,
+                              expected_sha256=expected_sha256,
+                              expected_sha512=expected_sha512,
+                              select_member=select_member)
+
+
+def _scan_snapshot(
+    snapshot: InputSnapshot, path: Path, *, source_url: str | None,
+    expected_sha256: str | None, expected_sha512: str | None,
+    select_member: str | None,
+) -> dict[str, Any]:
+    data, size = snapshot.head, snapshot.size
+    sha256, sha512 = snapshot.sha256, snapshot.sha512
     matched = {
         "sha256": _check_expected(expected_sha256, sha256, 64, "SHA-256"),
         "sha512": _check_expected(expected_sha512, sha512, 128, "SHA-512"),
@@ -265,7 +262,7 @@ def scan_firmware_file(
     def inspect_archive(payload: Any, prefix: str, *, selected: str | None = None) -> None:
         nonlocal total_expanded, member_count, archive_member_limit_reached
         # Preflight and parser use the same open handle.
-        with (io.BytesIO(payload) if isinstance(payload, bytes) else payload.open("rb")) as handle:
+        with (io.BytesIO(payload) if isinstance(payload, bytes) else nullcontext(payload)) as handle:
             reason = _zip_directory_preflight(handle, allow_trailing=(not prefix and cms_candidate))
             if reason:
                 if select_member is not None:
@@ -345,7 +342,7 @@ def scan_firmware_file(
 
 
     cms_candidate = size <= BUFFER_LIMIT and data.startswith(b"\x30") and CMS_OID in data[:64]
-    is_zip = zipfile.is_zipfile(path) if size > BUFFER_LIMIT else zipfile.is_zipfile(io.BytesIO(data))
+    is_zip = zipfile.is_zipfile(snapshot.stream) if size > BUFFER_LIMIT else zipfile.is_zipfile(io.BytesIO(data))
     if size <= BUFFER_LIMIT and data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) and not is_zip:
         raise ProbeError("Cannot safely inspect ZIP: invalid archive")
     if size > BUFFER_LIMIT and not is_zip:
@@ -356,7 +353,7 @@ def scan_firmware_file(
         if is_zip:
             if cms_candidate:
                 inspect_cms(data, _display_name(path.name))
-            inspect_archive(path if size > BUFFER_LIMIT else data, "", selected=select_member)
+            inspect_archive(snapshot.stream if size > BUFFER_LIMIT else data, "", selected=select_member)
         elif size <= BUFFER_LIMIT:
             inspect(data, _display_name(path.name))
     except (zipfile.BadZipFile, RuntimeError, EOFError, OSError, ValueError,
@@ -369,6 +366,12 @@ def scan_firmware_file(
         "kind": "firmware_file_inspection", "source": path.name,
         "source_url": source_url, "source_url_verified": False,
         "file_sha256": sha256, "file_sha512": sha512, "size_bytes": size,
+        "input_consistency": {
+            "mode": "private_temporary_snapshot",
+            "hash_and_inspection_same_capture": True,
+            "source_metadata_checks": "passed",
+            "source_authenticity": "unknown",
+        },
         "operator_supplied_hash_matches": matched,
         "file_format": ("cms_signeddata_with_zip" if is_cms else "zip") if is_zip
                        else ("cms_signeddata" if is_cms else "raw_or_opaque_binary"),

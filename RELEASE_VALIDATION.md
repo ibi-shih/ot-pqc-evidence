@@ -1,5 +1,9 @@
 # Research release candidate validation
 
+This file records the historical v0.8 candidate. The current development version
+is 0.9.0.dev2; its scoped results are in [V09_ROUND1_VALIDATION.md](V09_ROUND1_VALIDATION.md).
+The v0.8 tag/release remains pending; these notes do not establish publication.
+
 ## Operator-reported Windows results (2026-12-08)
 - TLS fixture: 30/30 PASS.
 - Full regression rounds 15–17: 46 tests each, all OK (138 executions).

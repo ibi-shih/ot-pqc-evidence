@@ -1,12 +1,29 @@
-# OT PQC Evidence — 量盾 v0.8.0-rc.1
+# OT PQC Evidence — 量盾 v0.9.0.dev2
 
-Research release candidate; not a production security assessment or certification.
+Development round 1: private input snapshots. Not a release or security certification.
+
+The firmware command opens the source once and streams a bounded private temporary
+copy. SHA-256/SHA-512 and all inspection use that capture; large ZIP inspection no
+longer reopens the operator's path. Observable source changes during copying,
+leaf symlinks/reparse points, nonregular files, short captures, and storage errors
+are rejected. Short successful reads are accumulated. The private parser view is
+read-only and the temporary file is closed on success and failure. Up to 1 GiB of
+temporary disk space is required per scan. No archive members are extracted.
+
+Source metadata checks do not establish an atomic source version, vendor identity,
+signature authenticity, or protection from privileged local writers. This round
+changes only the firmware input path; certificate/report/document inputs and CLI
+output path races are outside this protection. Process isolation, RSS/CPU/time
+budgets, dependency locking, and the 54-firmware rerun remain pending.
+See [round 1 validation](V09_ROUND1_VALIDATION.md) for exact evidence and Windows steps.
 
 v0.8 adds bounded offline firmware hashing and ZIP inspection, candidate PQC public-key structure recognition, bounded embedded DER search, and provisional CNSA parameter screening. Whole-device readiness remains unknown. See [release validation and limitations](RELEASE_VALIDATION.md) and [CHANGELOG](CHANGELOG.md).
 
 The firmware input limit is 1 GiB; the in-memory inspection threshold is 64 MiB, ZIP member limit 256 MiB, total expanded limit 512 MiB, ratio limit 100:1, and entry limit 128. Classic ZIP central-directory preflight is bounded to 1 MiB; unsupported layouts and limits may produce partial evidence. Large members may be hash-only. Embedded DER search is bounded to the first 8 MiB of supplied bytes, not all extracted members. No candidate proves key validity or actual use.
 
-The following legacy usage documentation describes the earlier v0.7 baseline; its historical size limits do not supersede the v0.8 limits above.
+The following legacy usage documentation describes the earlier v0.7 baseline; its
+historical size limits do not supersede the limits above. In v0.9 a private copy
+of the input is written temporarily; archive members are still never extracted.
 
 # OT PQC Evidence
 
