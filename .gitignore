@@ -13,3 +13,5 @@ lab-allowlist.txt
 firmware-inputs/
 firmware-report.json
 firmware-pack.json
+v08_baseline_private.json
+reports_v09/

@@ -1,0 +1,290 @@
+"""Private offline revalidation against an operator-supplied v0.8 baseline.
+
+No firmware is executed or included in the result ZIP. This sequential CLI
+runner is not the isolated/resource-limited security worker planned for v0.9.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import importlib.metadata
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+import uuid
+import zipfile
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+
+RUNNER_VERSION = "v09-r01-revalidate-1"
+PACKAGE_VERSION = "0.9.0.dev2"
+BASELINE_SCHEMA = "ot-pqc-revalidation-baseline/1"
+EXTENSIONS = {".zip", ".rar", ".bin", ".hex", ".npk", ".sedps"}
+JSON_LIMIT = 8 * 1024 * 1024
+EXPECTED_CONSISTENCY = {
+    "mode": "private_temporary_snapshot",
+    "hash_and_inspection_same_capture": True,
+    "source_metadata_checks": "passed",
+    "source_authenticity": "unknown",
+}
+
+
+def regular(info):
+    return stat.S_ISREG(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400
+
+
+def bounded_json(path):
+    with path.open("rb") as handle:
+        data = handle.read(JSON_LIMIT + 1)
+    if len(data) > JSON_LIMIT:
+        raise ValueError("JSON input exceeds 8 MiB")
+    return json.loads(data), data
+
+
+def checked_relative(value):
+    if not isinstance(value, str) or not value or "\\" in value:
+        raise ValueError("Baseline paths must be normalized relative POSIX paths")
+    win, posix = PureWindowsPath(value), PurePosixPath(value)
+    if (win.drive or win.root or posix.is_absolute() or ":" in value
+            or any(part in ("", ".", "..") for part in value.split("/"))):
+        raise ValueError("Unsafe baseline relative path")
+    return posix
+
+
+def load_baseline(path, expected_sha256, expected_count):
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256):
+        raise ValueError("Expected baseline SHA-256 must contain 64 hex digits")
+    document, data = bounded_json(path)
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected_sha256.lower():
+        raise ValueError("Baseline SHA-256 mismatch; no firmware was scanned")
+    if not isinstance(document, dict) or document.get("schema") != BASELINE_SCHEMA:
+        raise ValueError("Unsupported baseline schema")
+    records = document.get("records")
+    if not isinstance(records, list) or len(records) != expected_count:
+        raise ValueError(f"Expected {expected_count} baseline records")
+    paths, identifiers = set(), set()
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError("Invalid baseline record")
+        relative = checked_relative(record.get("relative_path"))
+        key = str(relative).casefold()
+        identifier = record.get("id", "")
+        if (key in paths or not re.fullmatch(r"V08-[0-9]{3}", identifier)
+                or identifier in identifiers):
+            raise ValueError("Duplicate path or invalid/duplicate baseline ID")
+        paths.add(key)
+        identifiers.add(identifier)
+        asset, finding = record.get("asset"), record.get("observation")
+        if (not isinstance(asset, dict) or not all(isinstance(asset.get(k), str) and asset[k]
+                                                  for k in ("id", "model", "firmware"))
+                or asset["id"] != identifier or not isinstance(finding, dict)
+                or finding.get("kind") != "firmware_file_inspection"):
+            raise ValueError("Invalid baseline asset or observation")
+        if record.get("overall_pqc_readiness") != "unknown":
+            raise ValueError("Baseline cannot assert PQC readiness")
+        for field, length in (("file_sha256", 64), ("file_sha512", 128)):
+            if not re.fullmatch(r"[0-9a-f]{%d}" % length, finding.get(field, "")):
+                raise ValueError("Invalid baseline firmware hash")
+        if finding.get("archive_member_scan_status") not in ("limit_not_triggered", "partial_member_limit"):
+            raise ValueError("Unsupported baseline archive coverage")
+    return records, actual
+
+
+def inventory(root):
+    if not root.is_dir():
+        raise ValueError("Firmware root does not exist")
+    items = {}
+
+    def walk_error(error):
+        raise error
+
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=walk_error):
+        for name in dirs:
+            info = (Path(directory) / name).lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+                raise ValueError("Linked firmware directories require explicit inventory review")
+        for name in files:
+            path = Path(directory) / name
+            if path.suffix.lower() not in EXTENSIONS:
+                continue
+            if not regular(path.lstat()):
+                raise ValueError("Firmware inventory contains a nonregular or linked input")
+            relative = path.relative_to(root).as_posix()
+            if relative.casefold() in items:
+                raise ValueError("Case-ambiguous firmware inventory")
+            items[relative.casefold()] = (relative, path)
+    return items
+
+
+def compare_report(document, record):
+    if (not isinstance(document, dict) or document.get("schema_version") != "0.1"
+            or document.get("overall_pqc_readiness") != "unknown"
+            or document.get("asset") != record["asset"]):
+        raise ValueError("Report schema, asset or unknown readiness check failed")
+    findings = document.get("observations")
+    if not isinstance(findings, list) or len(findings) != 1 or not isinstance(findings[0], dict):
+        raise ValueError("Report must contain exactly one firmware observation")
+    finding, old = findings[0], record["observation"]
+    if finding.get("kind") != "firmware_file_inspection":
+        raise ValueError("Unexpected observation kind")
+    for key in ("file_sha256", "file_sha512", "size_bytes"):
+        if finding.get(key) != old.get(key):
+            raise ValueError("Captured firmware hash/size differs from v0.8 baseline")
+    if finding.get("operator_supplied_hash_matches", {}).get("sha256") is not True:
+        raise ValueError("Expected firmware SHA-256 was not matched")
+    if finding.get("input_consistency") != EXPECTED_CONSISTENCY:
+        raise ValueError("Private snapshot consistency evidence missing or unexpected")
+    new_fields = {key: value for key, value in finding.items() if key != "input_consistency"}
+    old_fields = {key: value for key, value in old.items() if key != "input_consistency"}
+    changes = sorted(key for key in new_fields.keys() | old_fields.keys()
+                     if key not in new_fields or key not in old_fields or new_fields[key] != old_fields[key])
+    return finding, changes
+
+
+def atomic_json(path, value):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def checkpoint(output, rows, total, *, complete=False):
+    csv_path = output / "summary.csv"
+    temporary = output / "summary.csv.tmp"
+    with temporary.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    os.replace(temporary, csv_path)
+    counts = dict(Counter(row["status"] for row in rows))
+    atomic_json(output / "summary.json", {
+        "runner_version": RUNNER_VERSION, "expected_files": total,
+        "completed_files": len(rows), "complete": complete, "counts": counts,
+        "overall_pqc_readiness": "unknown",
+        "meaning": "SCAN_OK means baseline-matched bounded evidence; skipped content remains uninspected.",
+    })
+
+
+def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54, timeout=600, dry_run=False):
+    import ot_pqc
+    if (ot_pqc.__version__ != PACKAGE_VERSION
+            or importlib.metadata.version("ot-pqc-evidence") != PACKAGE_VERSION):
+        raise ValueError("Run with the verified 0.9.0.dev2 virtual environment")
+    records, baseline_hash = load_baseline(baseline, baseline_sha256, expected_count)
+    if root.is_symlink() or getattr(root.lstat(), "st_file_attributes", 0) & 0x400:
+        raise ValueError("Firmware root must not be a link or reparse point")
+    root, output_root = root.resolve(), output_root.resolve()
+    if output_root == root or output_root.is_relative_to(root):
+        raise ValueError("Report output must be outside the firmware directory")
+    files = inventory(root)
+    wanted = {record["relative_path"].casefold() for record in records}
+    if len(files) != expected_count or set(files) != wanted:
+        missing, unexpected = len(wanted - set(files)), len(set(files) - wanted)
+        raise ValueError(f"Inventory mismatch: expected {expected_count}, found {len(files)}, missing {missing}, unexpected {unexpected}")
+    print(f"BASELINE_OK: {len(records)}", flush=True)
+    print(f"INVENTORY_OK: {len(files)}", flush=True)
+    print(f"VERSION_OK: {PACKAGE_VERSION}", flush=True)
+    if dry_run:
+        print("DRY_RUN_OK: no firmware bytes parsed; no report directory created", flush=True)
+        return 0
+
+    output = output_root / ("batch_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + uuid.uuid4().hex[:8])
+    output.mkdir(parents=True, exist_ok=False)
+    atomic_json(output / "run_info.json", {
+        "runner_version": RUNNER_VERSION, "package_version": ot_pqc.__version__,
+        "python_version": sys.version, "platform": sys.platform,
+        "started_at": datetime.now(timezone.utc).isoformat(), "baseline_sha256": baseline_hash,
+        "baseline_source_is_reported_evidence_not_vendor_authentication": True,
+        "firmware_root": str(root), "per_file_timeout_seconds": timeout,
+        "limits": "Inherited firmware bounds unchanged; no process RSS/CPU sandbox provided by this runner.",
+    })
+    rows = []
+    for record in records:
+        relative, path = files[record["relative_path"].casefold()]
+        ident = record["id"].replace("V08-", "V09-", 1)
+        report_path = output / (ident + ".json")
+        start = time.monotonic()
+        row = {
+            "id": ident, "baseline_id": record["id"], "file": relative,
+            "status": "SCAN_ERROR", "sha256": "", "sha512": "",
+            "baseline_hashes_match": False, "snapshot_consistency": False,
+            "baseline_coverage": record["observation"]["archive_member_scan_status"],
+            "new_coverage": "", "coverage_matches": False,
+            "changed_observation_fields": "", "report": "", "detail": "", "seconds": 0,
+        }
+        try:
+            if not regular(path.lstat()) or not path.resolve().is_relative_to(root):
+                raise ValueError("Firmware path became linked or escaped the inventory root")
+            asset = record["asset"]
+            command = [sys.executable, "-m", "ot_pqc", "firmware", str(path),
+                       "--asset-id", asset["id"], "--model", asset["model"],
+                       "--firmware", asset["firmware"], "--expected-sha256",
+                       record["observation"]["file_sha256"], "--output", str(report_path)]
+            with (output / (ident + ".log")).open("xb") as log:
+                result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
+                                        timeout=timeout, check=False)
+            if result.returncode != 0:
+                raise ValueError(f"Scanner exit {result.returncode}; inspect {ident}.log")
+            document, _ = bounded_json(report_path)
+            finding, changes = compare_report(document, record)
+            row.update(
+                status="REVIEW_REQUIRED" if changes else "SCAN_OK",
+                sha256=finding["file_sha256"], sha512=finding["file_sha512"],
+                baseline_hashes_match=True, snapshot_consistency=True,
+                new_coverage=finding["archive_member_scan_status"],
+                coverage_matches=finding["archive_member_scan_status"] == row["baseline_coverage"],
+                changed_observation_fields=";".join(changes), report=report_path.name,
+                detail="Observation differences need review" if changes else "Baseline-matched bounded evidence; readiness unknown",
+            )
+        except subprocess.TimeoutExpired:
+            row.update(status="TIMEOUT", detail="Direct scanner process timed out and was terminated; report not accepted")
+        except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+            row["detail"] = str(exc)
+        row["seconds"] = round(time.monotonic() - start, 3)
+        rows.append(row)
+        checkpoint(output, rows, len(records))
+        print(f"[{len(rows)}/{len(records)}] {row['status']} {relative}", flush=True)
+    checkpoint(output, rows, len(records), complete=True)
+    result_zip = output.with_suffix(".zip")
+    with zipfile.ZipFile(result_zip, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(output.iterdir()):
+            if path.is_file() and path.suffix in (".json", ".csv", ".log"):
+                archive.write(path, arcname=path.name)
+    counts = Counter(row["status"] for row in rows)
+    for status in ("SCAN_OK", "REVIEW_REQUIRED", "SCAN_ERROR", "TIMEOUT"):
+        print(f"{status}: {counts[status]}", flush=True)
+    print("REPORT_DIR:", output, flush=True)
+    print("RESULT_ZIP:", result_zip, flush=True)
+    print("PRIVATE_RESULTS: report/log ZIP only; no original firmware included", flush=True)
+    return 0 if counts["SCAN_OK"] == len(records) else 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--firmware-root", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path, required=True)
+    parser.add_argument("--baseline-sha256", required=True)
+    parser.add_argument("--output-root", type=Path, required=True)
+    parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    if not 1 <= args.timeout <= 3600:
+        parser.error("--timeout must be between 1 and 3600 seconds")
+    try:
+        return run_batch(args.firmware_root, args.baseline, args.baseline_sha256,
+                         args.output_root, timeout=args.timeout, dry_run=args.dry_run)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+        print("BATCH_STOP:", exc, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
