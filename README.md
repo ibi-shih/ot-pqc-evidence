@@ -2,6 +2,17 @@
 
 Development round 2: gated parser workers with OS budgets. Not a release or security certification.
 
+Round 3 adds locked dependency installation and offline source/dependency
+provenance. Use the current [locked installation instructions](V09_ROUND3_VALIDATION.md)
+for Windows/Linux CPython 3.11, 3.12 or 3.15. Install the seven pinned wheel
+dependencies with `--require-hashes --only-binary=:all:` and save the installation
+receipt; install this local project with `--no-deps --no-build-isolation --no-index`.
+The broad historical `pip install -e .` examples below do not establish a locked
+environment. `verify_environment.py` verifies the source manifest, supplied
+external anchors, wheel receipt and installed files. Batch runner
+`v09-r03-provenance-1` records this evidence in `run_info.json` and checks it during
+dry-run before allowing firmware scans. Runtime remains **0.9.03**.
+
 The user-facing/runtime version is **0.9.03** (`ot-pqc --version`). Python
 distribution metadata normalizes it to **0.9.3**; installer checks compare those
 two explicit forms. This is the same version, not a second release.

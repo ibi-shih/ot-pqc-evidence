@@ -61,6 +61,11 @@ class BatchTests(unittest.TestCase):
         output, summary = self.results()
         self.assertTrue(summary["complete"])
         self.assertEqual(summary["counts"], {"SCAN_OK": 2})
+        info = json.loads((output / "run_info.json").read_text())
+        provenance = info["execution_provenance"]
+        self.assertEqual(provenance["source"]["status"], "matched_manifest")
+        self.assertEqual(provenance["dependencies"]["status"], "matched_lock_and_receipt")
+        self.assertEqual(len(provenance["dependencies"]["packages"]), 7)
         second = json.loads((output / "V09-002.json").read_text())
         self.assertEqual(second["observations"][0]["archive_member_scan_status"], "partial_member_limit")
         self.assertEqual(second["overall_pqc_readiness"], "unknown")
@@ -74,6 +79,19 @@ class BatchTests(unittest.TestCase):
     def test_dry_run_does_not_scan_or_create_reports(self):
         with patch("run_v09_batch.subprocess.run", side_effect=AssertionError("must not scan")):
             self.assertEqual(self.run_batch(dry_run=True), 0)
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_source_anchor_stops_before_scan_or_output(self):
+        with patch("run_v09_batch.subprocess.run", side_effect=AssertionError("must not scan")):
+            with self.assertRaisesRegex(ValueError, "external anchor"):
+                self.run_batch(expected_source_sha256="0" * 64)
+        self.assertFalse(self.output.exists())
+
+    def test_failed_dependency_verification_stops_before_scan_or_output(self):
+        with patch("run_v09_batch.collect_provenance", side_effect=ValueError("dependency mismatch")):
+            with patch("run_v09_batch.subprocess.run", side_effect=AssertionError("must not scan")):
+                with self.assertRaisesRegex(ValueError, "dependency mismatch"):
+                    self.run_batch()
         self.assertFalse(self.output.exists())
 
     def test_baseline_hash_mismatch_stops_before_scanning(self):

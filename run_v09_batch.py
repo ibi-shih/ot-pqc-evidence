@@ -1,7 +1,7 @@
 """Private offline revalidation against an operator-supplied v0.8 baseline.
 
-No firmware is executed or included in the result ZIP. This sequential CLI
-runner is not the isolated/resource-limited security worker planned for v0.9.
+No firmware is executed or included in the result ZIP. This sequential runner
+uses the CLI's OS-limited workers and records source/dependency provenance.
 """
 
 from __future__ import annotations
@@ -23,8 +23,10 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from ot_pqc.provenance import collect_provenance
 
-RUNNER_VERSION = "v09-r02-revalidate-1"
+
+RUNNER_VERSION = "v09-r03-provenance-1"
 RUNTIME_VERSION = "0.9.03"
 PACKAGE_VERSION = "0.9.3"  # Python distribution metadata normalizes leading zeroes.
 BASELINE_SCHEMA = "ot-pqc-revalidation-baseline/1"
@@ -181,7 +183,8 @@ def checkpoint(output, rows, total, *, complete=False):
     })
 
 
-def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54, timeout=600, dry_run=False):
+def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54, timeout=600, dry_run=False,
+              expected_source_sha256=None, expected_source_commit=None):
     import ot_pqc
     if (ot_pqc.__version__ != RUNTIME_VERSION
             or importlib.metadata.version("ot-pqc-evidence") != PACKAGE_VERSION):
@@ -197,9 +200,13 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
     if len(files) != expected_count or set(files) != wanted:
         missing, unexpected = len(wanted - set(files)), len(set(files) - wanted)
         raise ValueError(f"Inventory mismatch: expected {expected_count}, found {len(files)}, missing {missing}, unexpected {unexpected}")
+    provenance = collect_provenance(expected_source_sha256=expected_source_sha256,
+                                    expected_source_commit=expected_source_commit)
     print(f"BASELINE_OK: {len(records)}", flush=True)
     print(f"INVENTORY_OK: {len(files)}", flush=True)
     print(f"VERSION_OK: {RUNTIME_VERSION}", flush=True)
+    print("SOURCE_OK:", provenance["source"]["manifest_sha256"], flush=True)
+    print("DEPENDENCIES_OK:", len(provenance["dependencies"]["packages"]), flush=True)
     if dry_run:
         print("DRY_RUN_OK: no firmware bytes parsed; no report directory created", flush=True)
         return 0
@@ -212,8 +219,9 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
         "python_version": sys.version, "platform": sys.platform,
         "started_at": datetime.now(timezone.utc).isoformat(), "baseline_sha256": baseline_hash,
         "baseline_source_is_reported_evidence_not_vendor_authentication": True,
+        "execution_provenance": provenance,
         "firmware_root": str(root), "per_file_timeout_seconds": timeout,
-        "limits": "Inherited firmware bounds unchanged; no process RSS/CPU sandbox provided by this runner.",
+        "limits": "CLI parser workers retain OS CPU/memory/wall limits; trusted parent capture/hash work is outside worker budgets.",
     })
     rows = []
     for record in records:
@@ -308,12 +316,16 @@ def main(argv=None):
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--expected-source-sha256", help="External SHA-256 anchor of SOURCE_MANIFEST.json")
+    parser.add_argument("--expected-source-commit", help="Exact expected Git commit for the downloaded source")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout <= 3600:
         parser.error("--timeout must be between 1 and 3600 seconds")
     try:
         return run_batch(args.firmware_root, args.baseline, args.baseline_sha256,
-                         args.output_root, timeout=args.timeout, dry_run=args.dry_run)
+                         args.output_root, timeout=args.timeout, dry_run=args.dry_run,
+                         expected_source_sha256=args.expected_source_sha256,
+                         expected_source_commit=args.expected_source_commit)
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
         print("BATCH_STOP:", exc, file=sys.stderr)
         return 2

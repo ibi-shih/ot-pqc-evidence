@@ -2,6 +2,14 @@
 
 ## 0.9.03 — 2026-12-08 (development round 2)
 
+- Round 3: pin all seven runtime/transitive/build/installer dependencies and
+  approved wheel SHA-256 values. Require hash-checked binary installation with
+  an installation receipt; prevent unpinned local-project build downloads.
+- Add offline source manifest, archive commit substitution, external source
+  digest/commit checks, wheel receipt and installed RECORD verification.
+  Record observed evidence in batch run_info.json before scanning. Keep runtime
+  0.9.03, all firmware observations/bounds and worker controls unchanged.
+
 - Fix Windows virtual-environment worker startup: invoke the base interpreter
   directly with CPython's venv-path handoff instead of putting a redirector
   inside the single-process Job. Preserve the venv, measured parser PID and all

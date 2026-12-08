@@ -1,5 +1,29 @@
 # Security and responsible testing
 
+Round 3's supported installation uses seven exact dependency versions, approved
+wheel hashes, `--require-hashes --only-binary=:all:` and an install receipt.
+Local editable installation disables dependency resolution, build isolation and
+index access after the locked build tools are installed. This prevents that
+installation path from silently fetching unpinned build/runtime dependencies;
+ordinary historical pip commands do not provide this guarantee.
+
+Batch preflight records source-file SHA-256, archive/local-Git commit observations,
+external anchors when supplied, actual dependency versions, approved downloaded
+wheel hashes and verification against installed RECORD metadata. A mismatch stops
+before firmware scan/output creation. Use independently communicated source
+manifest/commit anchors: regenerating a manifest after local changes does not
+authenticate those changes. Maintainer regeneration is not an operator repair.
+
+This is provenance evidence, not publisher authentication or an immutable runtime.
+The source revision file, Git metadata, pip receipt and RECORD are locally mutable;
+unhashed RECORD entries/bytecode caches and Python/OS/native-library provenance
+are not authenticated. Source checks are before the batch, not a frozen snapshot
+of all executing code. Same-user/privileged modification, compromised publishers,
+indexes or dependencies and post-install coordinated metadata/code replacement
+remain outside this check. Hash pinning does not establish absence of vulnerabilities.
+Only recorded source controls/package executables are fingerprinted; docs and
+tests are not part of the runtime source manifest. No signed release is implied.
+
 In 0.9.03 the firmware CLI parses a parent-captured private snapshot in a
 separate process after resource setup and a parent gate. Windows uses a Job Object
 with committed-memory/user-CPU limits, one active process and kill-on-close;
