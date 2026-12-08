@@ -122,6 +122,7 @@ def scan_firmware_file(
     metadata_claims: list[dict[str, Any]] = []
     total_expanded = 0
     member_count = 0
+    archive_member_limit_reached = False
 
     def inspect_cms(payload: bytes, location: str) -> bool:
         """Read CMS-carried certificates; this does not check a signer or signature."""
@@ -224,12 +225,16 @@ def scan_firmware_file(
             offset = end
 
     def inspect_archive(payload: Any, prefix: str, *, selected: str | None = None) -> None:
-        nonlocal total_expanded, member_count
+        nonlocal total_expanded, member_count, archive_member_limit_reached
         with zipfile.ZipFile(io.BytesIO(payload) if isinstance(payload, bytes) else payload) as archive:
             members = archive.infolist()
             member_count += len(members)
             if member_count > MEMBER_COUNT_LIMIT:
-                raise ProbeError("ZIP layers exceed 128 total members")
+                if selected is not None or select_member is not None:
+                    raise ProbeError("ZIP layers exceed 128 total members")
+                archive_member_limit_reached = True
+                skipped.append({"member": prefix or _display_name(path.name), "reason": "archive_member_count_over_128"})
+                return
             if selected is not None and sum(info.filename == selected and not info.is_dir()
                                             for info in members) != 1:
                 raise ProbeError("Selected member must name exactly one top-level ZIP file")
@@ -327,6 +332,9 @@ def scan_firmware_file(
         "inspection_mode": "hash_only" if size > BUFFER_LIMIT and not is_zip else "bounded_static",
         "file_extension": path.suffix.lower(),
         "inspected_regions": inspected, "skipped_members": skipped,
+        "archive_member_limit_reached": archive_member_limit_reached,
+        "archive_member_entries_seen": member_count,
+        "archive_member_scan_status": "partial_member_limit" if archive_member_limit_reached else "limit_not_triggered",
         "selected_member": _display_name(select_member) if select_member is not None else None,
         "member_inventory": member_inventory, "cms_objects": cms_objects,
         "package_metadata_claims": metadata_claims,
