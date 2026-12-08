@@ -30,13 +30,23 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_complete_provenance_records_actual_installed_wheels_and_files(self):
         digest = hashlib.sha256((self.root / "SOURCE_MANIFEST.json").read_bytes()).hexdigest()
-        result = p.collect_provenance(self.root, expected_source_sha256=digest)
-        self.assertEqual(result["source"]["external_anchor"], "matched")
-        self.assertEqual(result["source"]["revision"]["origin"], "unavailable")
-        self.assertEqual(set(result["dependencies"]["packages"]), p.DEPENDENCIES)
-        for package in result["dependencies"]["packages"].values():
-            self.assertEqual(len(package["wheel_sha256"]), 64)
-            self.assertGreater(package["installed_files"]["hashed_files_checked"], 0)
+        # A checkout retains the export placeholder; a downloaded source ZIP
+        # correctly contains a commit. Exercise both explicitly instead of
+        # assuming the file copied by setUp always came from a checkout.
+        cases = (("$Format:%H$", "unavailable", None),
+                 ("1" * 40, "git_archive_export_subst", "1" * 40))
+        for revision, origin, commit in cases:
+            with self.subTest(origin=origin):
+                (self.root / "SOURCE_REVISION.txt").write_text(revision + "\n", encoding="ascii")
+                result = p.collect_provenance(self.root, expected_source_sha256=digest)
+                self.assertEqual(result["source"]["external_anchor"], "matched")
+                self.assertEqual(result["source"]["revision"]["origin"], origin)
+                self.assertEqual(result["source"]["revision"]["commit"], commit)
+                self.assertFalse(result["source"]["revision"]["authenticated"])
+                self.assertEqual(set(result["dependencies"]["packages"]), p.DEPENDENCIES)
+                for package in result["dependencies"]["packages"].values():
+                    self.assertEqual(len(package["wheel_sha256"]), 64)
+                    self.assertGreater(package["installed_files"]["hashed_files_checked"], 0)
 
     def test_changed_missing_or_added_executable_source_is_rejected(self):
         source = self.root / "ot_pqc/firmware_worker.py"

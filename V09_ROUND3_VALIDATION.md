@@ -3,6 +3,30 @@
 2026-12-08. Runtime stays `0.9.03`; distribution metadata stays `0.9.3`.
 Runner revision is `v09-r03-provenance-1`. No merge, tag or release.
 
+## Exported-source test fixture correction (2026-12-09)
+
+The operator's source ZIP run reported 98 tests in 40.132 seconds, one failure
+and one symlink-privilege skip. The failing complete-provenance test assumed a
+copied revision file always retained the checkout placeholder and asserted
+origin=unavailable. A GitHub source ZIP correctly substitutes the commit, so the
+production result git_archive_export_subst was valid. This was reproduced from
+the actual fixed ZIP before editing the test.
+
+The test now explicitly exercises both unavailable placeholder and substituted
+commit cases, including exact commit and unauthenticated-state assertions, while
+retaining every dependency/wheel/installed-file assertion. CI runs the complete
+98-test suite twice per matrix job: once in the checkout and once from a full
+exported source archive with its substituted commit and original locked install
+receipt. The prior CI only checked archive revision substitution, not all tests
+inside the archive, which missed this fixture assumption.
+
+Only tests, the CI helper/workflow and this validation note change. Runtime
+sources, all seven dependency locks, the 27-file source manifest and its external
+digest remain unchanged. Operators can update only tests/test_provenance.py in
+their existing accepted source/venv, then rerun tests. Existing source provenance
+must continue to report the original source commit; the test-patch commit is a
+separate reference. The user's log is private and is not committed.
+
 ## Scope
 
 Round 2's private Windows validation is retained separately; its raw vendor

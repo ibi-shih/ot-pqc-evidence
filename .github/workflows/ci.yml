@@ -39,8 +39,13 @@ jobs:
           "$python_executable" -m pip check
           "$python_executable" verify_environment.py --output environment_provenance.json
           "$python_executable" -m unittest discover -s tests -v
-      - name: Verify commit substitution in source archives
+      - name: Run full suite from exported source archive
         shell: bash
         run: |
-          git archive --format=zip --output="$RUNNER_TEMP/source-revision.zip" HEAD SOURCE_REVISION.txt
-          python -c "import os,zipfile,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP'])/'source-revision.zip'; assert zipfile.ZipFile(p).read('SOURCE_REVISION.txt').decode().strip()==os.environ['GITHUB_SHA']; print('ARCHIVE_COMMIT_PASS')"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python_executable=.venv/Scripts/python.exe
+          else
+            python_executable=.venv/bin/python
+          fi
+          git archive --format=zip --output="$RUNNER_TEMP/full-source.zip" HEAD
+          "$python_executable" tools/test_source_archive.py "$RUNNER_TEMP/full-source.zip" --expected-commit "$GITHUB_SHA"
