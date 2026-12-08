@@ -93,9 +93,11 @@ def main(argv=None):
         finish(directory, "memory_limit", detail="Worker allocation failed under configured OS limits")
         return 3
     except Exception as exc:
-        from .scanner import ProbeError
-        status = "parser_error" if parsing and isinstance(exc, ProbeError) else (
-            "protocol_error" if parsing else "setup_failed")
+        if parsing:
+            from .scanner import ProbeError
+            status = "parser_error" if isinstance(exc, ProbeError) else "protocol_error"
+        else:
+            status = "setup_failed"
         try:
             finish(directory, status, detail=str(exc))
         except Exception:
