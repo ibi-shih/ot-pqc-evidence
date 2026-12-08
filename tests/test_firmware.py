@@ -75,6 +75,20 @@ class FirmwareTests(unittest.TestCase):
                          ["certificate"])
         self.assertEqual(props(doc["metadata"])["ot-pqc:overall-pqc-readiness"], ["unknown"])
 
+    def test_member_count_limit_preserves_partial_report(self):
+        source, output = self.root / "many.zip", self.root / "report.json"
+        source.write_bytes(zip_bytes({f"entry{i}.bin": b"x" for i in range(129)}))
+        self.assertEqual(self.cmd(source, output), 0)
+        report = json.loads(output.read_text())
+        finding = report["observations"][0]
+        self.assertTrue(finding["archive_member_limit_reached"])
+        self.assertEqual(finding["archive_member_entries_seen"], 129)
+        self.assertEqual(finding["archive_member_scan_status"], "partial_member_limit")
+        self.assertEqual(finding["inspected_regions"], 0)
+        self.assertEqual(finding["file_sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+        self.assertEqual(report["overall_pqc_readiness"], "unknown")
+        self.assertIn("archive_member_count_over_128", [x["reason"] for x in finding["skipped_members"]])
+
     def test_zip_inspects_bounded_members_and_reports_skips(self):
         source, output = self.root / "vendor.zip", self.root / "report.json"
         with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_DEFLATED) as z:
