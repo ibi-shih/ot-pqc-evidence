@@ -2,13 +2,13 @@
 XMSS and XMSS-MT identifiers overlap; require trusted external family context.
 """
 def recognize_xmss_public_key(data: bytes, *, family: str):
-    if family != "XMSS" or len(data) not in (68, 132):
+    if family != "XMSS" or len(data) not in (52, 68, 132):
         return None
     code = int.from_bytes(data[:4], "big")
-    if not 1 <= code <= 12:
+    if not 1 <= code <= 21:
         return None
     group, index = divmod(code - 1, 3)
-    hash_name, n = (("SHA2", 32), ("SHA2", 64), ("SHAKE", 32), ("SHAKE", 64))[group]
+    hash_name, n = (("SHA2", 32), ("SHA2", 64), ("SHAKE", 32), ("SHAKE", 64), ("SHA2", 24), ("SHAKE256", 32), ("SHAKE256", 24))[group]
     height = (10, 16, 20)[index]
     if len(data) != 4 + 2*n:
         return None
