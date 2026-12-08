@@ -96,6 +96,9 @@ Windows WriteFile denial; source replacement after capture; setup/monitor failur
 before gate; bounded malformed/oversized/forged replies; partial CLI exit/report;
 CBOM rejection; batch incomplete status; Windows child-creation prevention and
 ordinary Linux same-group descendant cleanup. No original vendor firmware is used.
+The batch incomplete-result case invokes the real CLI with a deliberately sleeping
+synthetic worker, rather than assuming normal parsing cannot finish within an
+arbitrary tiny timeout on faster machines.
 
 The production code commit `4ba0a00c9f3277b5a92e159ba94d68f941c094b2` passed
 [Actions run 48030286041](https://github.com/ibi-shih/ot-pqc-evidence/actions/runs/48030286041).

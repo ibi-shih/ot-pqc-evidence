@@ -158,7 +158,9 @@ class BatchTests(unittest.TestCase):
         real_run = subprocess.run
 
         def limited(command, **kwargs):
-            return real_run([*command, "--worker-wall-seconds", "0.1"], **kwargs)
+            # Force a sleeping worker instead of assuming normal parsing cannot
+            # finish within an arbitrary tiny budget on faster machines.
+            return real_run([*command[:2], "tests.cli_worker_fixture", *command[3:]], **kwargs)
 
         with patch("run_v09_batch.subprocess.run", side_effect=limited):
             self.assertEqual(self.run_batch(), 1)
