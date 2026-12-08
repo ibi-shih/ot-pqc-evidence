@@ -318,7 +318,13 @@ class SnapshotTests(unittest.TestCase):
 
                 with patch.object(firmware, "BUFFER_LIMIT", 128), \
                         patch("ot_pqc.input_snapshot.tempfile.TemporaryFile", side_effect=temporary):
-                    self.assertEqual(self.cli(), 2)
+                    if failure == "read_error":
+                        # Exercise the low-level read wrapper directly: the
+                        # supervised CLI now transfers an OS read-only handle.
+                        with self.assertRaises(ProbeError):
+                            firmware.scan_firmware_file(self.source)
+                    else:
+                        self.assertEqual(self.cli(), 2)
                 self.assertFalse(self.output.exists())
                 self.assertTrue(captures and all(x.closed for x in captures))
 

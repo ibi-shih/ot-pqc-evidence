@@ -49,6 +49,10 @@ class _SnapshotReader:
     def seekable(self) -> bool:
         return True
 
+    def _fileno(self) -> int:
+        """Trusted supervisor only; parsers receive a separately reduced handle."""
+        return self.__stream.fileno()
+
 
 @dataclass(frozen=True)
 class InputSnapshot:

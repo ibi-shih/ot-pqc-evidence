@@ -154,6 +154,20 @@ class BatchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 batch.compare_report(document, record)
 
+    def test_batch_keeps_incomplete_worker_reports_distinct_from_success(self):
+        real_run = subprocess.run
+
+        def limited(command, **kwargs):
+            return real_run([*command, "--worker-wall-seconds", "0.1"], **kwargs)
+
+        with patch("run_v09_batch.subprocess.run", side_effect=limited):
+            self.assertEqual(self.run_batch(), 1)
+        output, summary = self.results()
+        self.assertEqual(summary["counts"], {"WORKER_INCOMPLETE": 2})
+        self.assertTrue((output / "V09-001.json").exists())
+        self.assertTrue((output / "V09-002.json").exists())
+        self.assertIn("wall_timeout", (output / "summary.csv").read_text(encoding="utf-8-sig"))
+
 
 if __name__ == "__main__":
     unittest.main()

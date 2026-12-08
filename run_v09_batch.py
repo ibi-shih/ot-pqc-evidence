@@ -24,8 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
-RUNNER_VERSION = "v09-r01-revalidate-1"
-PACKAGE_VERSION = "0.9.0.dev2"
+RUNNER_VERSION = "v09-r02-revalidate-1"
+PACKAGE_VERSION = "0.9.0.dev3"
 BASELINE_SCHEMA = "ot-pqc-revalidation-baseline/1"
 EXTENSIONS = {".zip", ".rar", ".bin", ".hex", ".npk", ".sedps"}
 JSON_LIMIT = 8 * 1024 * 1024
@@ -143,8 +143,15 @@ def compare_report(document, record):
         raise ValueError("Expected firmware SHA-256 was not matched")
     if finding.get("input_consistency") != EXPECTED_CONSISTENCY:
         raise ValueError("Private snapshot consistency evidence missing or unexpected")
-    new_fields = {key: value for key, value in finding.items() if key != "input_consistency"}
-    old_fields = {key: value for key, value in old.items() if key != "input_consistency"}
+    worker = finding.get("worker_execution", {})
+    if (worker.get("status") != "completed" or worker.get("os_limits_applied") is not True
+            or worker.get("backend") not in ("windows_job", "linux_rlimit")
+            or type(worker.get("peak_rss_bytes_observed")) is not int
+            or worker["peak_rss_bytes_observed"] <= 0):
+        raise ValueError("Completed OS-limited worker evidence missing or unexpected")
+    added = {"input_consistency", "worker_execution"}
+    new_fields = {key: value for key, value in finding.items() if key not in added}
+    old_fields = {key: value for key, value in old.items() if key not in added}
     changes = sorted(key for key in new_fields.keys() | old_fields.keys()
                      if key not in new_fields or key not in old_fields or new_fields[key] != old_fields[key])
     return finding, changes
@@ -177,7 +184,7 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
     import ot_pqc
     if (ot_pqc.__version__ != PACKAGE_VERSION
             or importlib.metadata.version("ot-pqc-evidence") != PACKAGE_VERSION):
-        raise ValueError("Run with the verified 0.9.0.dev2 virtual environment")
+        raise ValueError("Run with the verified 0.9.0.dev3 virtual environment")
     records, baseline_hash = load_baseline(baseline, baseline_sha256, expected_count)
     if root.is_symlink() or getattr(root.lstat(), "st_file_attributes", 0) & 0x400:
         raise ValueError("Firmware root must not be a link or reparse point")
@@ -219,6 +226,7 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
             "baseline_coverage": record["observation"]["archive_member_scan_status"],
             "new_coverage": "", "coverage_matches": False,
             "changed_observation_fields": "", "report": "", "detail": "", "seconds": 0,
+            "worker_status": "", "worker_backend": "", "worker_peak_rss_bytes_observed": "",
         }
         try:
             if not regular(path.lstat()) or not path.resolve().is_relative_to(root):
@@ -231,19 +239,42 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
             with (output / (ident + ".log")).open("xb") as log:
                 result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
                                         timeout=timeout, check=False)
-            if result.returncode != 0:
+            if result.returncode == 3:
+                document, _ = bounded_json(report_path)
+                finding = document.get("observations", [{}])[0]
+                worker = finding.get("worker_execution", {})
+                if (document.get("overall_pqc_readiness") != "unknown"
+                        or finding.get("file_sha256") != record["observation"]["file_sha256"]
+                        or finding.get("file_sha512") != record["observation"]["file_sha512"]
+                        or finding.get("input_consistency") != EXPECTED_CONSISTENCY
+                        or finding.get("inspection_mode") != "hash_only_worker_incomplete"
+                        or worker.get("status") not in {"wall_timeout", "cpu_limit", "memory_limit", "crashed",
+                                                        "setup_failed", "protocol_error", "monitor_failed"}):
+                    raise ValueError("Invalid incomplete worker report")
+                row.update(status="WORKER_INCOMPLETE", sha256=finding["file_sha256"],
+                           sha512=finding["file_sha512"], baseline_hashes_match=True,
+                           snapshot_consistency=True, new_coverage=finding["archive_member_scan_status"],
+                           report=report_path.name, worker_status=worker["status"],
+                           worker_backend=worker.get("backend", "unknown"),
+                           worker_peak_rss_bytes_observed=worker.get("peak_rss_bytes_observed", 0),
+                           detail="Captured hash evidence retained; worker inspection incomplete")
+            elif result.returncode != 0:
                 raise ValueError(f"Scanner exit {result.returncode}; inspect {ident}.log")
-            document, _ = bounded_json(report_path)
-            finding, changes = compare_report(document, record)
-            row.update(
-                status="REVIEW_REQUIRED" if changes else "SCAN_OK",
-                sha256=finding["file_sha256"], sha512=finding["file_sha512"],
-                baseline_hashes_match=True, snapshot_consistency=True,
-                new_coverage=finding["archive_member_scan_status"],
-                coverage_matches=finding["archive_member_scan_status"] == row["baseline_coverage"],
-                changed_observation_fields=";".join(changes), report=report_path.name,
-                detail="Observation differences need review" if changes else "Baseline-matched bounded evidence; readiness unknown",
-            )
+            else:
+                document, _ = bounded_json(report_path)
+                finding, changes = compare_report(document, record)
+                worker = finding["worker_execution"]
+                row.update(
+                    status="REVIEW_REQUIRED" if changes else "SCAN_OK",
+                    sha256=finding["file_sha256"], sha512=finding["file_sha512"],
+                    baseline_hashes_match=True, snapshot_consistency=True,
+                    new_coverage=finding["archive_member_scan_status"],
+                    coverage_matches=finding["archive_member_scan_status"] == row["baseline_coverage"],
+                    changed_observation_fields=";".join(changes), report=report_path.name,
+                    worker_status=worker["status"], worker_backend=worker["backend"],
+                    worker_peak_rss_bytes_observed=worker["peak_rss_bytes_observed"],
+                    detail="Observation differences need review" if changes else "Baseline-matched bounded evidence; readiness unknown",
+                )
         except subprocess.TimeoutExpired:
             row.update(status="TIMEOUT", detail="Direct scanner process timed out and was terminated; report not accepted")
         except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
@@ -259,7 +290,7 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
             if path.is_file() and path.suffix in (".json", ".csv", ".log"):
                 archive.write(path, arcname=path.name)
     counts = Counter(row["status"] for row in rows)
-    for status in ("SCAN_OK", "REVIEW_REQUIRED", "SCAN_ERROR", "TIMEOUT"):
+    for status in ("SCAN_OK", "REVIEW_REQUIRED", "SCAN_ERROR", "TIMEOUT", "WORKER_INCOMPLETE"):
         print(f"{status}: {counts[status]}", flush=True)
     print("REPORT_DIR:", output, flush=True)
     print("RESULT_ZIP:", result_zip, flush=True)
