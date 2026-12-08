@@ -32,6 +32,25 @@ class _MonitorFailure(Exception):
     pass
 
 
+def _worker_python():
+    """Start the interpreter itself, preserving a Windows venv's site packages.
+
+    Windows venv python.exe is a redirector which creates another process.
+    Putting that redirector in our one-process Job blocks interpreter startup
+    (launcher exit 101), and measuring it would miss the parser's resources.
+    Use the same base executable and venv-path handoff as CPython's redirector,
+    without the extra launcher process. Never relax the Job's process limit.
+    """
+    if sys.platform == "win32" and sys.prefix != sys.base_prefix:
+        executable = getattr(sys, "_base_executable", None)
+        if not executable:
+            raise OSError("Cannot locate the base interpreter for the Windows virtual environment")
+        environment = os.environ.copy()
+        environment["__PYVENV_LAUNCHER__"] = sys.executable
+        return executable, environment
+    return sys.executable, None
+
+
 def _supervise(snapshot, path, options, limits, *, worker_module="ot_pqc.firmware_worker", extra_request=None):
     start = time.monotonic()
     process = controller = None
@@ -71,8 +90,10 @@ def _supervise(snapshot, path, options, limits, *, worker_module="ot_pqc.firmwar
         try:
             atomic_payload(directory / "request.json", request, limit=CONTROL_LIMIT)
             with readonly_snapshot(snapshot) as inherited:
+                executable, environment = _worker_python()
                 process = subprocess.Popen(
-                    [sys.executable, "-m", worker_module, "--directory", str(directory)],
+                    [executable, "-m", worker_module, "--directory", str(directory)],
+                    env=environment,
                     stdin=inherited, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     start_new_session=sys.platform != "win32", close_fds=True)
                 execution["worker_pid"] = process.pid

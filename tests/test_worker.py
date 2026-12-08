@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -33,7 +34,7 @@ class WorkerTests(unittest.TestCase):
             _extra_request={"fixture_behavior": behavior, **extra})
 
     def partial(self, result, expected):
-        self.assertEqual(result["worker_execution"]["status"], expected)
+        self.assertEqual(result["worker_execution"]["status"], expected, result["worker_execution"])
         self.assertEqual(result["file_sha256"], hashlib.sha256(self.content).hexdigest())
         self.assertEqual(result["file_sha512"], hashlib.sha512(self.content).hexdigest())
         self.assertEqual(result["inspection_mode"], "hash_only_worker_incomplete")
@@ -57,6 +58,22 @@ class WorkerTests(unittest.TestCase):
         print("WORKER_OS_METRICS " + json.dumps({key: worker[key] for key in (
             "backend", "memory_limit_kind", "cpu_limit_kind", "peak_rss_bytes_observed",
             "cpu_seconds_observed", "rss_metric_source")}, sort_keys=True))
+
+    def test_worker_is_measured_interpreter_and_preserves_virtual_environment(self):
+        from importlib.metadata import version
+        context_path = self.root / "runtime_context.json"
+        result = self.fixture("runtime_context", context_path=str(context_path))
+        self.partial(result, "protocol_error")
+        self.assertEqual(result["worker_execution"]["detail"], "Synthetic runtime context captured")
+        context = json.loads(context_path.read_text(encoding="utf-8"))
+        self.assertEqual(context["pid"], result["worker_execution"]["worker_pid"])
+        self.assertEqual(context["executable"], sys.executable)
+        self.assertEqual(context["prefix"], sys.prefix)
+        self.assertEqual(context["base_prefix"], sys.base_prefix)
+        self.assertEqual(context["distribution_version"], version("ot-pqc-evidence"))
+        print("WORKER_RUNTIME_CONTEXT " + json.dumps({
+            "venv": sys.prefix != sys.base_prefix, "measured_pid_is_interpreter": True,
+            "preserved_environment": True}, sort_keys=True))
 
     def test_worker_uses_original_snapshot_after_source_replacement(self):
         supervise = isolated._supervise

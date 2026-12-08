@@ -2,6 +2,12 @@
 
 ## 0.9.03 — 2026-12-08 (development round 2)
 
+- Fix Windows virtual-environment worker startup: invoke the base interpreter
+  directly with CPython's venv-path handoff instead of putting a redirector
+  inside the single-process Job. Preserve the venv, measured parser PID and all
+  resource limits. CI now runs all six OS/Python combinations in actual venvs;
+  add a worker PID/prefix/executable/distribution regression.
+
 - User-facing version renamed from development label 0.9.0.dev3 to 0.9.03.
   Python distribution metadata is normalized to 0.9.3; CLI/runtime retain 0.9.03.
   Resource behavior and limits are unchanged by this naming update.

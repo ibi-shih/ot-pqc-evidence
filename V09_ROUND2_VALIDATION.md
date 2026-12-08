@@ -7,6 +7,36 @@ CLI/runtime display 0.9.03; Python distribution metadata normalizes it to 0.9.3.
 The two values are checked explicitly. The earlier development label was
 0.9.0.dev3; historical resource test timings below refer to that implementation.
 No tag/release is implied by the confirmed version name.
+
+## Windows venv startup correction (2026-12-08)
+
+The operator's Windows/Python 3.15 venv run reported 85 tests, 36 failure
+assertions, and one symlink-privilege skip. Worker fixtures exited 101 instead
+of reaching parsing (the intentional crash fixture should exit 77). Earlier
+green CI used the global interpreter and did not cover the operator's venv.
+The private log is not included in this repository.
+
+Windows CPython venv python.exe is a redirector that starts the base interpreter.
+Assigning that redirector to the one-active-process Job prevents interpreter
+startup and measures the wrong process. The supervisor now starts
+sys._base_executable directly, passing __PYVENV_LAUNCHER__=sys.executable as
+CPython's redirector does. The parser retains its venv site packages while its
+own PID is attached to the Job. The active-process cap stays one; allocation,
+CPU, RSS, read-only input and parser-gate restrictions are unchanged.
+
+Primary implementation references:
+- https://github.com/python/cpython/blob/main/PC/venvlauncher.c
+- https://github.com/python/cpython/blob/main/Modules/getpath.py
+
+The added regression checks the worker's actual PID, sys.executable, sys.prefix,
+sys.base_prefix and installed distribution version against its supervising
+parent. CI creates a venv and runs the complete suite through that venv's
+interpreter on Windows and Ubuntu, Python 3.11/3.12/3.15.
+Local Linux/Python 3.12 venv: 86 tests, OK in 13.878 seconds. Windows venv CI and
+the operator's rerun are recorded separately after execution; historical global
+interpreter CI does not establish this fix's Windows acceptance. A symlink
+WinError 1314 skip remains a capability limitation, not a passing symlink test.
+
 Base: `2297a9bedb9fa9db2b027f84a9de3bba099b51ec`, retaining round 1 snapshot and
 historical observation/limit behavior. Round 1 operator acceptance was 61 tests
 in 4.064 s, OK, followed by 54 dev2 reports privately audited with 54 SCAN_OK,

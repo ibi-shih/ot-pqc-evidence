@@ -1,6 +1,7 @@
 """Synthetic trusted child behaviors; never selected by the production CLI."""
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -29,6 +30,14 @@ def main():
             return 3
     elif behavior == "crash":
         os._exit(77)
+    elif behavior == "runtime_context":
+        from importlib.metadata import version
+        context = {"pid": os.getpid(), "executable": sys.executable,
+                   "prefix": sys.prefix, "base_prefix": sys.base_prefix,
+                   "distribution_version": version("ot-pqc-evidence")}
+        Path(request["context_path"]).write_text(json.dumps(context), encoding="utf-8")
+        finish(directory, "protocol_error", detail="Synthetic runtime context captured")
+        return 3
     elif behavior in ("bad_json", "oversized"):
         data = b"{broken" if behavior == "bad_json" else b"x" * (RESULT_LIMIT + 1)
         (directory / "result.json").write_bytes(data)
