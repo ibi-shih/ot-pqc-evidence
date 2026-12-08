@@ -13,6 +13,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ['3.11', '3.12']
@@ -24,4 +25,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -e .
+      - name: Inspect stat consistency
+        run: python -c "import os,tempfile,pathlib; d=tempfile.TemporaryDirectory(); p=pathlib.Path(d.name)/'metadata.bin'; fields=['st_dev','st_ino','st_mode','st_size','st_mtime_ns','st_ctime_ns','st_file_attributes']; [(p.write_bytes(str(i).encode()),print({k:(getattr(p.lstat(),k,None),getattr(os.fstat(f.fileno()),k,None)) for k in fields})) for i in range(10) for f in [p.open('w+b')]]"
       - run: python -m unittest discover -s tests -v

@@ -90,7 +90,10 @@ def capture_input(
         descriptor = os.open(path, flags)
         before = os.fstat(descriptor)
         if not _regular_file(before) or _fingerprint(before_path) != _fingerprint(before):
-            raise ProbeError("Firmware changed before capture")
+            fields = ("device", "inode", "mode", "size", "mtime_ns", "ctime_ns", "attributes")
+            changes = [name for name, left, right in
+                       zip(fields, _fingerprint(before_path), _fingerprint(before)) if left != right]
+            raise ProbeError("Firmware changed before capture: " + ", ".join(changes))
         if not 0 < before.st_size <= file_limit:
             raise ProbeError("Firmware file must be nonempty and at most 1 GiB")
 
