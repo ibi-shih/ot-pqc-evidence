@@ -82,12 +82,21 @@ class FirmwareTests(unittest.TestCase):
         report = json.loads(output.read_text())
         finding = report["observations"][0]
         self.assertTrue(finding["archive_member_limit_reached"])
-        self.assertEqual(finding["archive_member_entries_seen"], 129)
+        self.assertIsNone(finding["archive_member_entries_seen"])
         self.assertEqual(finding["archive_member_scan_status"], "partial_member_limit")
         self.assertEqual(finding["inspected_regions"], 0)
         self.assertEqual(finding["file_sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
         self.assertEqual(report["overall_pqc_readiness"], "unknown")
         self.assertIn("archive_member_count_over_128", [x["reason"] for x in finding["skipped_members"]])
+
+    def test_preflight_stops_before_zipfile_constructor(self):
+        from ot_pqc.firmware import scan_firmware_file
+        source = self.root / "many.zip"
+        source.write_bytes(zip_bytes({f"entry{i}": b"x" for i in range(129)}))
+        with patch("ot_pqc.firmware.zipfile.ZipFile", side_effect=AssertionError("must not allocate")):
+            finding = scan_firmware_file(source)
+        self.assertTrue(finding["archive_member_limit_reached"])
+        self.assertEqual(finding["inspected_regions"], 0)
 
     def test_zip_inspects_bounded_members_and_reports_skips(self):
         source, output = self.root / "vendor.zip", self.root / "report.json"
