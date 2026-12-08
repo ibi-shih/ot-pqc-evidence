@@ -25,7 +25,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
 RUNNER_VERSION = "v09-r02-revalidate-1"
-PACKAGE_VERSION = "0.9.0.dev3"
+RUNTIME_VERSION = "0.9.03"
+PACKAGE_VERSION = "0.9.3"  # Python distribution metadata normalizes leading zeroes.
 BASELINE_SCHEMA = "ot-pqc-revalidation-baseline/1"
 EXTENSIONS = {".zip", ".rar", ".bin", ".hex", ".npk", ".sedps"}
 JSON_LIMIT = 8 * 1024 * 1024
@@ -182,9 +183,9 @@ def checkpoint(output, rows, total, *, complete=False):
 
 def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54, timeout=600, dry_run=False):
     import ot_pqc
-    if (ot_pqc.__version__ != PACKAGE_VERSION
+    if (ot_pqc.__version__ != RUNTIME_VERSION
             or importlib.metadata.version("ot-pqc-evidence") != PACKAGE_VERSION):
-        raise ValueError("Run with the verified 0.9.0.dev3 virtual environment")
+        raise ValueError("Run with verified 0.9.03 (Python distribution metadata: 0.9.3)")
     records, baseline_hash = load_baseline(baseline, baseline_sha256, expected_count)
     if root.is_symlink() or getattr(root.lstat(), "st_file_attributes", 0) & 0x400:
         raise ValueError("Firmware root must not be a link or reparse point")
@@ -198,7 +199,7 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
         raise ValueError(f"Inventory mismatch: expected {expected_count}, found {len(files)}, missing {missing}, unexpected {unexpected}")
     print(f"BASELINE_OK: {len(records)}", flush=True)
     print(f"INVENTORY_OK: {len(files)}", flush=True)
-    print(f"VERSION_OK: {PACKAGE_VERSION}", flush=True)
+    print(f"VERSION_OK: {RUNTIME_VERSION}", flush=True)
     if dry_run:
         print("DRY_RUN_OK: no firmware bytes parsed; no report directory created", flush=True)
         return 0
@@ -207,6 +208,7 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
     output.mkdir(parents=True, exist_ok=False)
     atomic_json(output / "run_info.json", {
         "runner_version": RUNNER_VERSION, "package_version": ot_pqc.__version__,
+        "distribution_version": importlib.metadata.version("ot-pqc-evidence"),
         "python_version": sys.version, "platform": sys.platform,
         "started_at": datetime.now(timezone.utc).isoformat(), "baseline_sha256": baseline_hash,
         "baseline_source_is_reported_evidence_not_vendor_authentication": True,

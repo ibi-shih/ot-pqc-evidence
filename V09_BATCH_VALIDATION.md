@@ -1,7 +1,7 @@
 # v0.9 private firmware revalidation helper (2026-12-08)
 
 Historical record for helper v09-r01-revalidate-1 / package 0.9.0.dev2. Current
-helper v09-r02-revalidate-1 requires 0.9.0.dev3 and records WORKER_INCOMPLETE;
+helper v09-r02-revalidate-1 requires 0.9.03 and records WORKER_INCOMPLETE;
 see [round 2 worker validation](V09_ROUND2_VALIDATION.md) for current semantics.
 
 This helper runs the verified `0.9.0.dev2` firmware CLI against a private historical

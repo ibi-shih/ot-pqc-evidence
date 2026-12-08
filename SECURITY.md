@@ -1,6 +1,6 @@
 # Security and responsible testing
 
-In 0.9.0.dev3 the firmware CLI parses a parent-captured private snapshot in a
+In 0.9.03 the firmware CLI parses a parent-captured private snapshot in a
 separate process after resource setup and a parent gate. Windows uses a Job Object
 with committed-memory/user-CPU limits, one active process and kill-on-close;
 Linux uses per-process address-space/CPU rlimits and ordinary process-group cleanup.

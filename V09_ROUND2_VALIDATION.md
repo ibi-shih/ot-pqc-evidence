@@ -1,6 +1,12 @@
 # v0.9 round 2: OS-limited parser workers (2026-12-08)
 
-Version `0.9.0.dev3`; development build, no release/tag/merge.
+Version `0.9.03`; development build, no release/tag/merge.
+
+Version naming was confirmed by the operator after worker implementation. The
+CLI/runtime display 0.9.03; Python distribution metadata normalizes it to 0.9.3.
+The two values are checked explicitly. The earlier development label was
+0.9.0.dev3; historical resource test timings below refer to that implementation.
+No tag/release is implied by the confirmed version name.
 Base: `2297a9bedb9fa9db2b027f84a9de3bba099b51ec`, retaining round 1 snapshot and
 historical observation/limit behavior. Round 1 operator acceptance was 61 tests
 in 4.064 s, OK, followed by 54 dev2 reports privately audited with 54 SCAN_OK,
@@ -134,7 +140,7 @@ single synthetic sample is not a universal performance/RSS guarantee.
 
 Download the fixed full source ZIP into a new directory, retain the dev2
 installation/results and original firmware. Verify source hashes, install dev3
-in a new virtual environment, check runtime/distribution versions, run 85 tests,
+in a new virtual environment, check runtime 0.9.03 / distribution 0.9.3, run 85 tests,
 then dry-run and rerun the 54-file private baseline with the bundled updated
 helper. Keep the fifth `WORKER_INCOMPLETE` count and OS metrics. Do not describe
 the previous 54 dev2 reports as validation of this worker build.

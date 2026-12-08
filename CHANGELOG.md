@@ -1,6 +1,10 @@
 # Changelog
 
-## v0.9.0.dev3 — 2026-12-08 (development round 2)
+## 0.9.03 — 2026-12-08 (development round 2)
+
+- User-facing version renamed from development label 0.9.0.dev3 to 0.9.03.
+  Python distribution metadata is normalized to 0.9.3; CLI/runtime retain 0.9.03.
+  Resource behavior and limits are unchanged by this naming update.
 
 - Gate separate firmware parser processes on confirmed Windows Job Object or
   Linux rlimit setup; pass a read-only handle to the original private capture.

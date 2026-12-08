@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import __version__
 from .cbom import export_cbom, load_pack
 from .compare import compare_firmware_reports
 from .isolated_firmware import scan_firmware_isolated
@@ -17,6 +18,7 @@ from .target import approved_lab_ip
 def build_parser():
     top = argparse.ArgumentParser(
         prog="ot-pqc", description="Limited PQC evidence inventory for one lab device")
+    top.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = top.add_subparsers(dest="command", required=True)
     cert = sub.add_parser("cert", help="Inspect local PEM/DER certificate offline")
     cert.add_argument("file", type=Path)

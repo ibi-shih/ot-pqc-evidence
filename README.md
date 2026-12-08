@@ -1,6 +1,10 @@
-# OT PQC Evidence — 量盾 v0.9.0.dev3
+# OT PQC Evidence — 量盾 0.9.03
 
 Development round 2: gated parser workers with OS budgets. Not a release or security certification.
+
+The user-facing/runtime version is **0.9.03** (`ot-pqc --version`). Python
+distribution metadata normalizes it to **0.9.3**; installer checks compare those
+two explicit forms. This is the same version, not a second release.
 
 The `firmware` CLI captures/hashes the input in the parent, then transfers an OS
 read-only handle to that private capture. A separate worker parses only after
@@ -27,7 +31,7 @@ hashes in a report with `inspection_mode=hash_only_worker_incomplete`, an explic
 successful inspections or exported/compared as completed CBOM evidence. Ordinary
 invalid-input errors retain exit code 2. Successful inspections retain the old
 observation fields and add parent-recorded worker status, limits, metrics and events.
-The private batch helper requires version 0.9.0.dev3, records `WORKER_INCOMPLETE`
+The private batch helper requires version 0.9.03, records `WORKER_INCOMPLETE`
 separately, and excludes validated new worker metadata from historical observation
 comparison. See [round 2 validation](V09_ROUND2_VALIDATION.md).
 
