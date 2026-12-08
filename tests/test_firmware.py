@@ -85,7 +85,7 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(finding["file_format"], "zip")
         self.assertEqual(finding["inspected_regions"], 1)
         self.assertEqual(finding["skipped_members"],
-                         [{"member": "huge.bin", "reason": "member_over_8_MiB"}])
+                         [{"member": "huge.bin", "reason": "compression_ratio_over_100"}])
         self.assertEqual(finding["embedded_certificates"][0]["source"], "certs/device.pem")
 
     def test_cms_signeddata_wrapped_zip_exposes_unverified_carried_cert(self):
@@ -110,7 +110,7 @@ class FirmwareTests(unittest.TestCase):
                          "cms_carried_certificate_unverified")
         self.assertEqual(finding["package_metadata_claims"][0]["product_ids"], ["A-1"])
         self.assertEqual(finding["skipped_members"],
-                         [{"member": "opaque.img", "reason": "member_over_8_MiB"}])
+                         [{"member": "opaque.img", "reason": "compression_ratio_over_100"}])
         pack, cbom = self.root / "pack.json", self.root / "cbom.json"
         self.assertEqual(main(["pack", str(report), "--output", str(pack)]), 0)
         self.assertEqual(main(["export-cbom", str(pack), "--output", str(cbom)]), 0)
@@ -150,7 +150,7 @@ class FirmwareTests(unittest.TestCase):
         selected = json.loads(output.read_text())["observations"][0]
         self.assertEqual(selected["skipped_members"],
                          [{"member": "inner.zip!/oversized.bin",
-                           "reason": "member_over_8_MiB"}])
+                           "reason": "compression_ratio_over_100"}])
 
     def test_cbom_rejects_forged_cms_signature_claim(self):
         source, report = self.root / "update.bin", self.root / "report.json"
