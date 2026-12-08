@@ -94,6 +94,7 @@ class SnapshotTests(unittest.TestCase):
         for action in ("truncate", "grow", "overwrite"):
             with self.subTest(action=action):
                 self.source.write_bytes(self.original)
+                timestamp = self.source.stat()
                 attacked = False
 
                 def read(descriptor, count):
@@ -109,6 +110,10 @@ class SnapshotTests(unittest.TestCase):
                         else:
                             with self.source.open("r+b") as target:
                                 target.write(b"X" * 16)
+                            # Force an observable timestamp change even when
+                            # Windows coalesces two writes into the same tick.
+                            os.utime(self.source, ns=(timestamp.st_atime_ns,
+                                                     timestamp.st_mtime_ns + 1000000000))
                     return chunk
 
                 with patch("ot_pqc.input_snapshot.os.read", side_effect=read):
