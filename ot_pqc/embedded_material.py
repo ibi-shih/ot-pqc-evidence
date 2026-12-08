@@ -1,5 +1,6 @@
 """Bounded embedded DER SPKI candidate search. No execution or recursive extraction."""
 import hashlib
+from .cnsa_policy import screen_cnsa_parameter
 from .pqc_material import recognize_mlkem_spki, recognize_mldsa_spki, recognize_slhdsa_spki
 
 def locate_pqc_material(data: bytes):
@@ -30,5 +31,5 @@ def locate_pqc_material(data: bytes):
         candidate = buf[start:end]
         evidence = recognize_mlkem_spki(candidate) or recognize_mldsa_spki(candidate) or recognize_slhdsa_spki(candidate)
         if evidence:
-            hits.append({"offset":start,"length":len(candidate),"sha256":hashlib.sha256(candidate).hexdigest(),"evidence":evidence})
-    return {"candidates":hits,"input_bytes":len(data),"search_window_bytes":len(buf),"searched_through_offset":pos,"complete":pos >= len(data),"attempts":attempts}
+            hits.append({"offset":start,"length":len(candidate),"sha256":hashlib.sha256(candidate).hexdigest(),"evidence":evidence,"cnsa_parameter_screen":screen_cnsa_parameter(evidence["algorithm"])})
+    return {"candidates":hits,"input_bytes":len(data),"search_window_bytes":len(buf),"searched_through_offset":pos,"complete":pos >= len(data) and attempts < 100000 and len(hits) < 256,"attempts":attempts}
