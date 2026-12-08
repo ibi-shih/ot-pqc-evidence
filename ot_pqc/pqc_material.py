@@ -48,3 +48,29 @@ def recognize_mlkem_spki(data):
                 "public_key_bytes":size,"key_validated":False,"runtime_use_verified":False}
     except ValueError:
         return None
+
+
+def recognize_mldsa_spki(data):
+    """Recognize standalone ML-DSA public-key structure, not signature validity."""
+    if not 0 < len(data) <= 4096:
+        return None
+    try:
+        outer, end = _tlv(data, 0, 0x30)
+        if end != len(data):
+            return None
+        alg, pos = _tlv(outer, 0, 0x30)
+        oid, end = _tlv(alg, 0, 6)
+        mapping = {17: ("ML-DSA-44", 1312), 18: ("ML-DSA-65", 1952),
+                   19: ("ML-DSA-87", 2592)}
+        if end != len(alg) or len(oid) != 9 or oid[:-1] != bytes.fromhex("6086480165030403") or oid[-1] not in mapping:
+            return None
+        name, size = mapping[oid[-1]]
+        bits, end = _tlv(outer, pos, 3)
+        if end != len(outer) or len(bits) != size + 1 or bits[0] != 0:
+            return None
+        return {"algorithm": name, "oid": "2.16.840.1.101.3.4.3." + str(oid[-1]),
+                "evidence_role": "standalone_spki_structure_candidate",
+                "public_key_bytes": size, "key_validated": False,
+                "signature_verified": False, "runtime_use_verified": False}
+    except ValueError:
+        return None
