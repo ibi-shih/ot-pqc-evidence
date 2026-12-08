@@ -2,13 +2,13 @@
 Raw identifiers overlap with XMSS; caller must establish family independently.
 """
 def recognize_xmssmt_public_key(data: bytes, *, family: str):
-    if family != "XMSS-MT" or len(data) not in (68, 132):
+    if family != "XMSS-MT" or len(data) not in (52, 68, 132):
         return None
     code = int.from_bytes(data[:4], "big")
-    if not 1 <= code <= 32:
+    if not 1 <= code <= 56:
         return None
     group, index = divmod(code - 1, 8)
-    hash_name, n = (("SHA2",32),("SHA2",64),("SHAKE",32),("SHAKE",64))[group]
+    hash_name, n = (("SHA2",32),("SHA2",64),("SHAKE",32),("SHAKE",64),("SHA2",24),("SHAKE256",32),("SHAKE256",24))[group]
     h, d = ((20,2),(20,4),(40,2),(40,4),(40,8),(60,3),(60,6),(60,12))[index]
     if len(data) != 4 + 2*n:
         return None
