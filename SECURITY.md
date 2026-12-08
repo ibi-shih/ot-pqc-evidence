@@ -1,5 +1,24 @@
 # Security and responsible testing
 
+In 0.9.0.dev3 the firmware CLI parses a parent-captured private snapshot in a
+separate process after resource setup and a parent gate. Windows uses a Job Object
+with committed-memory/user-CPU limits, one active process and kill-on-close;
+Linux uses per-process address-space/CPU rlimits and ordinary process-group cleanup.
+The supervisor measures OS RSS and total CPU, with a sampled RSS/CPU ceiling and
+wall timeout. Committed/virtual memory caps are not hard RSS caps; the OS metric
+source and limit kind are recorded. Capture/hash work in the parent is outside
+the worker budgets. Child output/control files are bounded; no pickled data is
+accepted from a parser worker.
+
+This is not an AppContainer, restricted token, seccomp, network deny rule or
+filesystem privilege sandbox. It does not protect against arbitrary same-user or
+privileged processes; Linux group escape is not prevented. Snapshot temp files
+are deleted/closed, not securely erased. The low-level in-process inspector and
+other file commands do not gain worker limits. Incomplete worker reports retain
+hash provenance and unknown readiness and must not be treated as complete absence
+of findings. CLI exit 3 signals this partial evidence; CBOM/comparison reject it.
+See V09_ROUND2_VALIDATION.md for tested behavior and remaining work.
+
 This is an experimental observation tool. A single TLS or SSH connection can affect some industrial devices. Use active probing only on an authorized lab target after an operational safety review. The CLI requires `--active-lab` and a separate file of exact allowed IP addresses. It refuses hostnames and globally reachable targets; it connects to the checked literal IP without DNS resolution. The allowlist is an accidental-target safeguard, not authorization or proof that the address is a lab device. Keep the local allowlist and real device evidence out of the public repository.
 
 No telemetry is sent. `probe` makes exactly one requested endpoint connection. The TLS probe intentionally does not validate certificate trust because it observes the presented certificate; it does not claim to secure that connection. JSON results may expose internal identifiers, IP addresses, banners or subjects; review before sharing. Local certificate inputs are read with a size bound. The offline `pack` and `export-cbom` commands do not connect to a device.

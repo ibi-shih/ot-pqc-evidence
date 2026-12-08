@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.9.0.dev3 — 2026-12-08 (development round 2)
+
+- Gate separate firmware parser processes on confirmed Windows Job Object or
+  Linux rlimit setup; pass a read-only handle to the original private capture.
+- Default worker wall/CPU budgets 120/60 seconds, 512 MiB OS allocation cap and
+  sampled RSS ceiling; actual OS CPU/RSS measurements and parent event records.
+- Retain captured hashes on resource/setup/monitor/protocol failure or crash;
+  CLI exit 3 and explicit incomplete coverage, never a successful empty result.
+- Refuse incomplete worker evidence in CBOM export and firmware comparison.
+- Batch helper records WORKER_INCOMPLETE; retain old observation comparison after
+  validating and excluding new worker metadata. No parser/archive bounds relaxed.
+- Add real OS resource-fault and IPC/gate regressions; CI adds Python 3.15 on both
+  Windows and Ubuntu. Operator dev3/54-firmware validation remains pending.
+
 ## v0.9.0.dev2 — 2026-12-08 (development round 1)
 
 - Rebased development on verified v0.8 commit 6fbf4e9; older v0.9 RC branch is not merged.

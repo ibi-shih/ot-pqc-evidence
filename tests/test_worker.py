@@ -54,6 +54,9 @@ class WorkerTests(unittest.TestCase):
         events = [entry["event"] for entry in worker["events"]]
         self.assertLess(events.index("limits_applied"), events.index("parsing_allowed"))
         self.assertEqual(worker["backend"], "windows_job" if os.name == "nt" else "linux_rlimit")
+        print("WORKER_OS_METRICS " + json.dumps({key: worker[key] for key in (
+            "backend", "memory_limit_kind", "cpu_limit_kind", "peak_rss_bytes_observed",
+            "cpu_seconds_observed", "rss_metric_source")}, sort_keys=True))
 
     def test_worker_uses_original_snapshot_after_source_replacement(self):
         supervise = isolated._supervise
@@ -166,7 +169,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(main(["export-cbom", str(packed), "--output", str(cbom)]), 2)
         self.assertFalse(cbom.exists())
 
-    def test_descendant_cannot_outlive_worker_budget(self):
+    def test_job_child_creation_or_same_group_cleanup(self):
         heartbeat = self.root / "heartbeat.txt"
         result = self.fixture("descendant", WorkerLimits(1, 3, 128), heartbeat=str(heartbeat))
         if os.name == "nt":

@@ -1,6 +1,35 @@
-# OT PQC Evidence — 量盾 v0.9.0.dev2
+# OT PQC Evidence — 量盾 v0.9.0.dev3
 
-Development round 1: private input snapshots. Not a release or security certification.
+Development round 2: gated parser workers with OS budgets. Not a release or security certification.
+
+The `firmware` CLI captures/hashes the input in the parent, then transfers an OS
+read-only handle to that private capture. A separate worker parses only after
+Windows Job Object or Linux rlimit setup is confirmed. The default worker wall
+budget is 120 seconds, CPU budget 60 seconds, and memory budget 512 MiB. Existing
+archive/input limits below remain separate and unchanged. Full capture/hashing in
+the parent is outside the parser worker's budgets.
+
+| Platform | OS allocation limit | OS memory measurement |
+| --- | --- | --- |
+| Windows | Per-process committed-memory Job Object cap; one active process; kill-on-job-close | Working set / peak working set from GetProcessMemoryInfo |
+| Linux | RLIMIT_AS virtual-address-space cap, RLIMIT_CPU, process-group cleanup | VmRSS / VmHWM from procfs |
+
+An additional sampled RSS ceiling uses 20 ms supervisor polling; this is not a
+hard kernel RSS reservation. Windows user CPU has a Job Object limit; total
+user+kernel CPU is also sampled. RSS counters come from the OS, not tracemalloc.
+These are resource/process boundaries, not a filesystem/network/AppContainer
+sandbox. Linux descendants can escape ordinary process groups; no universal
+containment claim is made. Unsupported backends fail closed.
+
+Setup/monitor failure, timeout, crash or malformed worker output retains captured
+hashes in a report with `inspection_mode=hash_only_worker_incomplete`, an explicit
+`worker_execution.status`, and CLI exit code 3. Such reports are not counted as
+successful inspections or exported/compared as completed CBOM evidence. Ordinary
+invalid-input errors retain exit code 2. Successful inspections retain the old
+observation fields and add parent-recorded worker status, limits, metrics and events.
+The private batch helper requires version 0.9.0.dev3, records `WORKER_INCOMPLETE`
+separately, and excludes validated new worker metadata from historical observation
+comparison. See [round 2 validation](V09_ROUND2_VALIDATION.md).
 
 The firmware command opens the source once and streams a bounded private temporary
 copy. SHA-256/SHA-512 and all inspection use that capture; large ZIP inspection no
@@ -13,9 +42,12 @@ temporary disk space is required per scan. No archive members are extracted.
 Source metadata checks do not establish an atomic source version, vendor identity,
 signature authenticity, or protection from privileged local writers. This round
 changes only the firmware input path; certificate/report/document inputs and CLI
-output path races are outside this protection. Process isolation, RSS/CPU/time
-budgets, dependency locking, and the 54-firmware rerun remain pending.
-See [round 1 validation](V09_ROUND1_VALIDATION.md) for exact evidence and Windows steps.
+output path races are outside this protection. Dependency locking and broader
+privilege isolation remain pending. Round 1's 54 returned reports were privately
+verified against the baseline; this dev3 worker build still needs the operator's
+new Windows/firmware rerun. The low-level `scan_firmware_file` API remains a
+trusted in-process inspector; resource supervision applies to the firmware CLI
+and `scan_firmware_isolated`. See [round 1 history](V09_ROUND1_VALIDATION.md).
 
 v0.8 adds bounded offline firmware hashing and ZIP inspection, candidate PQC public-key structure recognition, bounded embedded DER search, and provisional CNSA parameter screening. Whole-device readiness remains unknown. See [release validation and limitations](RELEASE_VALIDATION.md) and [CHANGELOG](CHANGELOG.md).
 

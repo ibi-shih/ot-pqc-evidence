@@ -1,5 +1,10 @@
 # v0.9 round 1: input byte consistency (2026-12-08)
 
+Historical round 1 record. Current development is 0.9.0.dev3; see
+[round 2 worker validation](V09_ROUND2_VALIDATION.md). The operator later returned
+54 dev2 reports, privately audited as baseline-matched 54/54 with 47/7 member-limit
+coverage states. Their raw/private evidence is not published here.
+
 Version: `0.9.0.dev2`. Development build, not a tag or release.
 
 ## Fixed references and branch review
