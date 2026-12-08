@@ -78,7 +78,7 @@ def _display_name(name: str) -> str:
     return clean[:200] + ("..." if len(clean) > 200 else "")
 
 
-def _zip_directory_preflight(handle):
+def _zip_directory_preflight(handle, *, allow_trailing=False):
     """Conservative classic ZIP check; ZIP64 and ambiguous layouts are deferred."""
     handle.seek(0, 2)
     length = handle.tell()
@@ -88,7 +88,9 @@ def _zip_directory_preflight(handle):
     if pos < 0 or len(tail) - pos < 22:
         return "archive_directory_layout_unsupported"
     disk, cd_disk, local_count, count, cd_size, cd_offset, comment = struct.unpack_from("<4H2IH", tail, pos+4)
-    if pos + 22 + comment != len(tail) or disk or cd_disk or local_count != count:
+    if (pos + 22 + comment > len(tail) or
+            (not allow_trailing and pos + 22 + comment != len(tail)) or
+            disk or cd_disk or local_count != count):
         return "archive_directory_layout_unsupported"
     if count == 65535 or cd_size == 0xffffffff or cd_offset == 0xffffffff or tail[max(0,pos-20):pos-16] == b"PK\x06\x07":
         return "archive_zip64_preflight_unsupported"
@@ -264,7 +266,7 @@ def scan_firmware_file(
         nonlocal total_expanded, member_count, archive_member_limit_reached
         # Preflight and parser use the same open handle.
         with (io.BytesIO(payload) if isinstance(payload, bytes) else payload.open("rb")) as handle:
-            reason = _zip_directory_preflight(handle)
+            reason = _zip_directory_preflight(handle, allow_trailing=(not prefix and cms_candidate))
             if reason:
                 if select_member is not None:
                     raise ProbeError("Selected archive rejected by preflight: " + reason)
