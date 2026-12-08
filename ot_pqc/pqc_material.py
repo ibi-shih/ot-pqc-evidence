@@ -37,7 +37,13 @@ def recognize_mlkem_spki(data):
         bits, end = _tlv(outer, pos, 3)
         if end != len(outer) or len(bits) != size+1 or bits[0] != 0:
             return None
-        return {"algorithm":name,"oid":"2.16.840.1.101.3.4.4."+str(oid[-1]),
+        # FIPS 203 modulus check: each packed 12-bit coefficient must be < q.
+        packed = bits[1:-32]
+        canonical = all((packed[i] | ((packed[i+1] & 15) << 8)) < 3329
+                        and ((packed[i+1] >> 4) | (packed[i+2] << 4)) < 3329
+                        for i in range(0, len(packed), 3))
+        return {"encoding_modulus_check_passed":canonical,
+                "algorithm":name,"oid":"2.16.840.1.101.3.4.4."+str(oid[-1]),
                 "evidence_role":"standalone_spki_structure_candidate",
                 "public_key_bytes":size,"key_validated":False,"runtime_use_verified":False}
     except ValueError:
