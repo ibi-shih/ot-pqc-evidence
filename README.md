@@ -1,3 +1,13 @@
+# OT PQC Evidence — 量盾 v0.8.0-rc.1
+
+Research release candidate; not a production security assessment or certification.
+
+v0.8 adds bounded offline firmware hashing and ZIP inspection, candidate PQC public-key structure recognition, bounded embedded DER search, and provisional CNSA parameter screening. Whole-device readiness remains unknown. See [release validation and limitations](RELEASE_VALIDATION.md) and [CHANGELOG](CHANGELOG.md).
+
+The firmware input limit is 1 GiB; the in-memory inspection threshold is 64 MiB, ZIP member limit 256 MiB, total expanded limit 512 MiB, ratio limit 100:1, and entry limit 128. Classic ZIP central-directory preflight is bounded to 1 MiB; unsupported layouts and limits may produce partial evidence. Large members may be hash-only. Embedded DER search is bounded to the first 8 MiB of supplied bytes, not all extracted members. No candidate proves key validity or actual use.
+
+The following legacy usage documentation describes the earlier v0.7 baseline; its historical size limits do not supersede the v0.8 limits above.
+
 # OT PQC Evidence
 
 An early, evidence-first cryptographic inventory for **one operator-identified industrial device and firmware version**. Version 0.7.0 adds an offline comparison of two firmware observation reports for the same operator-identified asset and model. The v0.6 bounded firmware inspection, single-connection lab probes, and partial CycloneDX 1.7 CBOM export remain available. The pack's and comparison's `overall_pqc_readiness` remain `unknown`: package bytes, certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
