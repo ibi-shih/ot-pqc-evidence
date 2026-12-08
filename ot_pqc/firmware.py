@@ -22,7 +22,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
 
 from .formats import detect_header
-from .pqc_material import recognize_mlkem_spki, recognize_mldsa_spki
+from .pqc_material import recognize_mlkem_spki, recognize_mldsa_spki, recognize_slhdsa_spki
 from .scanner import ProbeError, certificate_observation
 
 
@@ -320,7 +320,7 @@ def scan_firmware_file(
                        else ("cms_signeddata" if is_cms else "raw_or_opaque_binary"),
         "header_format_hint": detect_header(data[:4096]),
         "header_hint_verified": False,
-        "pqc_public_key_structure": (recognize_mlkem_spki(data) or recognize_mldsa_spki(data)) if size <= 4096 else None,
+        "pqc_public_key_structure": (recognize_mlkem_spki(data) or recognize_mldsa_spki(data) or recognize_slhdsa_spki(data)) if size <= 4096 else None,
         "hash_bytes_read": size,
         "inspection_mode": "hash_only" if size > BUFFER_LIMIT and not is_zip else "bounded_static",
         "file_extension": path.suffix.lower(),
