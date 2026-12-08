@@ -74,3 +74,34 @@ def recognize_mldsa_spki(data):
                 "signature_verified": False, "runtime_use_verified": False}
     except ValueError:
         return None
+
+
+def recognize_slhdsa_spki(data):
+    """Recognize pure SLH-DSA standalone SPKI shape; not key or signature validity."""
+    if not 0 < len(data) <= 128:
+        return None
+    try:
+        outer, end = _tlv(data, 0, 0x30)
+        if end != len(data):
+            return None
+        alg, pos = _tlv(outer, 0, 0x30)
+        oid, end = _tlv(alg, 0, 6)
+        if end != len(alg) or len(oid) != 9 or oid[:-1] != bytes.fromhex("6086480165030403"):
+            return None
+        variants = ("128s", "128f", "192s", "192f", "256s", "256f")
+        index = oid[-1] - 20
+        if not 0 <= index < 12:
+            return None
+        variant = variants[index % 6]
+        family = "SHA2" if index < 6 else "SHAKE"
+        size = {"128": 32, "192": 48, "256": 64}[variant[:-1]]
+        bits, end = _tlv(outer, pos, 3)
+        if end != len(outer) or len(bits) != size + 1 or bits[0] != 0:
+            return None
+        return {"algorithm": "SLH-DSA-" + family + "-" + variant,
+                "oid": "2.16.840.1.101.3.4.3." + str(oid[-1]),
+                "evidence_role": "standalone_spki_structure_candidate",
+                "public_key_bytes": size, "key_validated": False,
+                "signature_verified": False, "runtime_use_verified": False}
+    except ValueError:
+        return None
