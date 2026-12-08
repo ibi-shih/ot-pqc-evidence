@@ -25,7 +25,9 @@ parsing uses those captured bytes, including ZIP detection, directory preflight
 and large-member hashing. The parser gets read/seek/tell methods and no write API.
 
 `lstat`/`fstat` checks reject observable identity, mode, length, mtime and ctime
-changes around the copy. Leaf symlinks, Windows reparse points and nonregular
+changes around the copy. Before/after ctime is compared within each API; Windows
+ctime is excluded only from cross-API comparisons because its meanings can differ.
+Leaf symlinks, Windows reparse points and nonregular
 files are rejected. Positive short reads accumulate; premature EOF, source read
 errors, incomplete writes, disk errors and snapshot reader errors fail closed.
 Snapshot reader errors become `ProbeError`, so ZIP sniffing cannot silently turn
@@ -51,8 +53,8 @@ Host: Linux, CPython 3.12.16, cryptography 50.0.0.
 | Check | Observed result |
 | --- | --- |
 | Fixed v0.8 baseline unittest suite | 46 passed, 1.202 s |
-| v0.9 full unittest suite | 59 passed, 1.039 s |
-| New snapshot test methods included above | 13 passed (with adversarial subcases) |
+| v0.9 full unittest suite after Windows fix | 61 passed, 1.013 s |
+| New snapshot test methods included above | 15 passed (with adversarial subcases) |
 | Existing standalone BUG-005 suite | 7 passed, 0.200 s |
 | BUG-005 repeated preflight | 30 calls, 0.028 s; Python traced peak 564,942 bytes |
 | Actual large ZIP smoke check | 68,157,668-byte synthetic stored ZIP, beyond the real 64 MiB threshold; passed |
@@ -62,12 +64,13 @@ The large ZIP source was replaced after capture, before ZIP detection. Its repor
 still matched the original full SHA-256, original marker member, and original
 large-member inventory/hash-only status. No vendor firmware was used in this test.
 
-The 13 test methods cover post-capture replacement/truncation/deletion/overwrite,
+The 15 test methods cover post-capture replacement/truncation/deletion/overwrite,
 symlink handling and an open-time symlink race where available, replacement between
 metadata lookup and open, copy-time truncation/growth/overwrite, restored mtime,
 nonregular inputs, positive short reads, premature EOF, source read errors, failed
 snapshot writes/reads, expected-hash rejection and cleanup, small/large raw files,
-and successful CLI reports retaining unknown readiness. Most large-branch unit
+successful CLI reports retaining unknown readiness, repeated rewriting of unchanged
+files, and a simulated Windows path/descriptor ctime discrepancy. Most large-branch unit
 cases reduce the buffer threshold to keep fixtures small; the separate 65 MiB
 smoke check used the production threshold.
 
@@ -82,12 +85,34 @@ historical 31-report pairing analysis. Private evidence archives are not committ
 
 ## Windows acceptance
 
-The workflow now defines Ubuntu/Windows jobs on Python 3.11/3.12 and triggers on
-the new development branch. A workflow definition is not a passing Windows run.
-Consult the actual commit's Actions status and the round handoff for run results.
-Operator Windows execution and real firmware are still pending in these results.
+The fixed code commit `2fb3658c18d282de637957c44ecbdbe49464e9e4` passed
+[Actions run 48013098094](https://github.com/ibi-shih/ot-pqc-evidence/actions/runs/48013098094).
+The completed job logs were inspected, rather than inferring success from the
+workflow definition.
+
+| Hosted CI environment | Result from job log |
+| --- | --- |
+| Ubuntu / Python 3.11 | 61 tests, OK, 1.543 s |
+| Ubuntu / Python 3.12 | 61 tests, OK, 1.583 s |
+| Windows / Python 3.11 | 61 tests, OK, 1.792 s |
+| Windows / Python 3.12 | 61 tests, OK, 1.836 s |
+
+No skips were reported; the explicit symlink/open-race test was `ok` in each log.
+Hosted Windows CI does not replace operator Windows execution or real firmware
+revalidation; those remain pending.
 Symlink-specific tests may skip if Windows denies symlink creation; a skip must
 not be described as a successful Windows symlink attack test.
+
+Initial Windows 3.12 CI failed because path-based ctime and descriptor-based ctime
+were directly compared. A diagnostic run confirmed all compared fields agreed
+except ctime after rewriting a file. This agrees with the
+[CPython issue and maintainer explanation](https://github.com/python/cpython/issues/157671).
+The fix keeps full ctime checks within the path pair and descriptor pair, while
+using compatible fields for path/descriptor identity checks. No archive limit or
+change-detection test is removed. Temporary diagnostic workflow code was removed.
+The observable-write fixture forces a distinct mtime to avoid two rapid Windows
+writes sharing a timestamp; separate restored-mtime coverage verifies byte
+consistency when metadata does not expose a change.
 
 From a separately downloaded source directory in Windows CMD:
 
