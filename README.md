@@ -1,3 +1,86 @@
+# OT PQC Evidence — 量盾 0.9.03
+
+Development round 2: gated parser workers with OS budgets. Not a release or security certification.
+
+Round 4 adds safe report output on Windows/Linux: user-selected CLI and environment
+report filenames must be new. JSON/CSV/ZIP content is completed and synced in a
+random sibling before publication; existing files are not overwritten. Linked
+directory ancestors are rejected. Batch checkpoints can update only identities
+created by that run, and ZIP packaging reads an explicit bounded report/log
+roster by handle. Choose another filename when an output exists; there is no
+overwrite switch. Unsupported publication primitives fail closed. See
+[round 4 validation](V09_ROUND4_VALIDATION.md) for scope and platform limits.
+
+Round 3 adds locked dependency installation and offline source/dependency
+provenance. Use the current [locked installation instructions](V09_ROUND3_VALIDATION.md)
+for Windows/Linux CPython 3.11, 3.12 or 3.15. Install the seven pinned wheel
+dependencies with `--require-hashes --only-binary=:all:` and save the installation
+receipt; install this local project with `--no-deps --no-build-isolation --no-index`.
+The broad historical `pip install -e .` examples below do not establish a locked
+environment. `verify_environment.py` verifies the source manifest, supplied
+external anchors, wheel receipt and installed files. Batch runner
+`v09-r03-provenance-1` records this evidence in `run_info.json` and checks it during
+dry-run before allowing firmware scans. Runtime remains **0.9.03**.
+
+The user-facing/runtime version is **0.9.03** (`ot-pqc --version`). Python
+distribution metadata normalizes it to **0.9.3**; installer checks compare those
+two explicit forms. This is the same version, not a second release.
+
+The `firmware` CLI captures/hashes the input in the parent, then transfers an OS
+read-only handle to that private capture. A separate worker parses only after
+Windows Job Object or Linux rlimit setup is confirmed. The default worker wall
+budget is 120 seconds, CPU budget 60 seconds, and memory budget 512 MiB. Existing
+archive/input limits below remain separate and unchanged. Full capture/hashing in
+the parent is outside the parser worker's budgets.
+
+| Platform | OS allocation limit | OS memory measurement |
+| --- | --- | --- |
+| Windows | Per-process committed-memory Job Object cap; one active process; kill-on-job-close | Working set / peak working set from GetProcessMemoryInfo |
+| Linux | RLIMIT_AS virtual-address-space cap, RLIMIT_CPU, process-group cleanup | VmRSS / VmHWM from procfs |
+
+An additional sampled RSS ceiling uses 20 ms supervisor polling; this is not a
+hard kernel RSS reservation. Windows user CPU has a Job Object limit; total
+user+kernel CPU is also sampled. RSS counters come from the OS, not tracemalloc.
+These are resource/process boundaries, not a filesystem/network/AppContainer
+sandbox. Linux descendants can escape ordinary process groups; no universal
+containment claim is made. Unsupported backends fail closed.
+
+Setup/monitor failure, timeout, crash or malformed worker output retains captured
+hashes in a report with `inspection_mode=hash_only_worker_incomplete`, an explicit
+`worker_execution.status`, and CLI exit code 3. Such reports are not counted as
+successful inspections or exported/compared as completed CBOM evidence. Ordinary
+invalid-input errors retain exit code 2. Successful inspections retain the old
+observation fields and add parent-recorded worker status, limits, metrics and events.
+The private batch helper requires version 0.9.03, records `WORKER_INCOMPLETE`
+separately, and excludes validated new worker metadata from historical observation
+comparison. See [round 2 validation](V09_ROUND2_VALIDATION.md).
+
+The firmware command opens the source once and streams a bounded private temporary
+copy. SHA-256/SHA-512 and all inspection use that capture; large ZIP inspection no
+longer reopens the operator's path. Observable source changes during copying,
+leaf symlinks/reparse points, nonregular files, short captures, and storage errors
+are rejected. Short successful reads are accumulated. The private parser view is
+read-only and the temporary file is closed on success and failure. Up to 1 GiB of
+temporary disk space is required per scan. No archive members are extracted.
+
+Source metadata checks do not establish an atomic source version, vendor identity,
+signature authenticity, or protection from privileged local writers. This round
+changes only the firmware input path; certificate/report/document inputs and CLI
+output path races are outside this protection. Dependency locking and broader
+privilege isolation remain pending. Round 1's 54 returned reports were privately
+verified against the baseline; this dev3 worker build still needs the operator's
+new Windows/firmware rerun. The low-level `scan_firmware_file` API remains a
+trusted in-process inspector; resource supervision applies to the firmware CLI
+and `scan_firmware_isolated`. See [round 1 history](V09_ROUND1_VALIDATION.md).
+
+v0.8 adds bounded offline firmware hashing and ZIP inspection, candidate PQC public-key structure recognition, bounded embedded DER search, and provisional CNSA parameter screening. Whole-device readiness remains unknown. See [release validation and limitations](RELEASE_VALIDATION.md) and [CHANGELOG](CHANGELOG.md).
+
+The firmware input limit is 1 GiB; the in-memory inspection threshold is 64 MiB, ZIP member limit 256 MiB, total expanded limit 512 MiB, ratio limit 100:1, and entry limit 128. Classic ZIP central-directory preflight is bounded to 1 MiB; unsupported layouts and limits may produce partial evidence. Large members may be hash-only. Embedded DER search is bounded to the first 8 MiB of supplied bytes, not all extracted members. No candidate proves key validity or actual use.
+
+The following legacy usage documentation describes the earlier v0.7 baseline; its
+historical size limits do not supersede the limits above. In v0.9 a private copy
+of the input is written temporarily; archive members are still never extracted.
+
 # OT PQC Evidence
 
 An early, evidence-first cryptographic inventory for **one operator-identified industrial device and firmware version**. Version 0.7.0 adds an offline comparison of two firmware observation reports for the same operator-identified asset and model. The v0.6 bounded firmware inspection, single-connection lab probes, and partial CycloneDX 1.7 CBOM export remain available. The pack's and comparison's `overall_pqc_readiness` remain `unknown`: package bytes, certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.

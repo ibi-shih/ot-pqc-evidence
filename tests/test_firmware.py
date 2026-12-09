@@ -75,6 +75,29 @@ class FirmwareTests(unittest.TestCase):
                          ["certificate"])
         self.assertEqual(props(doc["metadata"])["ot-pqc:overall-pqc-readiness"], ["unknown"])
 
+    def test_member_count_limit_preserves_partial_report(self):
+        source, output = self.root / "many.zip", self.root / "report.json"
+        source.write_bytes(zip_bytes({f"entry{i}.bin": b"x" for i in range(129)}))
+        self.assertEqual(self.cmd(source, output), 0)
+        report = json.loads(output.read_text())
+        finding = report["observations"][0]
+        self.assertTrue(finding["archive_member_limit_reached"])
+        self.assertIsNone(finding["archive_member_entries_seen"])
+        self.assertEqual(finding["archive_member_scan_status"], "partial_member_limit")
+        self.assertEqual(finding["inspected_regions"], 0)
+        self.assertEqual(finding["file_sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+        self.assertEqual(report["overall_pqc_readiness"], "unknown")
+        self.assertIn("archive_member_count_over_128", [x["reason"] for x in finding["skipped_members"]])
+
+    def test_preflight_stops_before_zipfile_constructor(self):
+        from ot_pqc.firmware import scan_firmware_file
+        source = self.root / "many.zip"
+        source.write_bytes(zip_bytes({f"entry{i}": b"x" for i in range(129)}))
+        with patch("ot_pqc.firmware.zipfile.ZipFile", side_effect=AssertionError("must not allocate")):
+            finding = scan_firmware_file(source)
+        self.assertTrue(finding["archive_member_limit_reached"])
+        self.assertEqual(finding["inspected_regions"], 0)
+
     def test_zip_inspects_bounded_members_and_reports_skips(self):
         source, output = self.root / "vendor.zip", self.root / "report.json"
         with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_DEFLATED) as z:
@@ -85,7 +108,7 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(finding["file_format"], "zip")
         self.assertEqual(finding["inspected_regions"], 1)
         self.assertEqual(finding["skipped_members"],
-                         [{"member": "huge.bin", "reason": "member_over_8_MiB"}])
+                         [{"member": "huge.bin", "reason": "compression_ratio_over_100"}])
         self.assertEqual(finding["embedded_certificates"][0]["source"], "certs/device.pem")
 
     def test_cms_signeddata_wrapped_zip_exposes_unverified_carried_cert(self):
@@ -110,7 +133,7 @@ class FirmwareTests(unittest.TestCase):
                          "cms_carried_certificate_unverified")
         self.assertEqual(finding["package_metadata_claims"][0]["product_ids"], ["A-1"])
         self.assertEqual(finding["skipped_members"],
-                         [{"member": "opaque.img", "reason": "member_over_8_MiB"}])
+                         [{"member": "opaque.img", "reason": "compression_ratio_over_100"}])
         pack, cbom = self.root / "pack.json", self.root / "cbom.json"
         self.assertEqual(main(["pack", str(report), "--output", str(pack)]), 0)
         self.assertEqual(main(["export-cbom", str(pack), "--output", str(cbom)]), 0)
@@ -130,8 +153,9 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(without["embedded_certificates"], [])
         self.assertEqual(len(without["member_inventory"]), 2)
         self.assertEqual(len(without["skipped_members"]), 2)
-        self.assertEqual(self.cmd(source, output, "--select-member", "delivery.zip"), 0)
-        selected = json.loads(output.read_text())["observations"][0]
+        selected_output=self.root / "selected-report.json"
+        self.assertEqual(self.cmd(source, selected_output, "--select-member", "delivery.zip"), 0)
+        selected = json.loads(selected_output.read_text())["observations"][0]
         self.assertEqual(selected["selected_member"], "delivery.zip")
         self.assertEqual(len(selected["member_inventory"]), 4)
         self.assertEqual(selected["embedded_certificates"][0]["source"],
@@ -150,7 +174,7 @@ class FirmwareTests(unittest.TestCase):
         selected = json.loads(output.read_text())["observations"][0]
         self.assertEqual(selected["skipped_members"],
                          [{"member": "inner.zip!/oversized.bin",
-                           "reason": "member_over_8_MiB"}])
+                           "reason": "compression_ratio_over_100"}])
 
     def test_cbom_rejects_forged_cms_signature_claim(self):
         source, report = self.root / "update.bin", self.root / "report.json"

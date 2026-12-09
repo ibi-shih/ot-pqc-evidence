@@ -12,8 +12,10 @@ import io
 import json
 import re
 import stat
+import struct
 import zlib
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -21,12 +23,18 @@ from urllib.parse import urlsplit
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
 
+from .formats import detect_header
+from .input_snapshot import InputSnapshot, capture_input
+from .embedded_material import locate_pqc_material
+from .pqc_material import recognize_mlkem_spki, recognize_mldsa_spki, recognize_slhdsa_spki
 from .scanner import ProbeError, certificate_observation
 
 
-FILE_LIMIT = 64 * 1024 * 1024
-MEMBER_LIMIT = 8 * 1024 * 1024
-EXPANDED_LIMIT = 64 * 1024 * 1024
+FILE_LIMIT = 1024 * 1024 * 1024
+BUFFER_LIMIT = 64 * 1024 * 1024
+CHUNK_SIZE = 1024 * 1024
+MEMBER_LIMIT = 256 * 1024 * 1024
+EXPANDED_LIMIT = 512 * 1024 * 1024
 MEMBER_COUNT_LIMIT = 128
 RATIO_LIMIT = 100
 CERT_LIMIT = 16
@@ -72,19 +80,65 @@ def _display_name(name: str) -> str:
     return clean[:200] + ("..." if len(clean) > 200 else "")
 
 
+def _zip_directory_preflight(handle, *, allow_trailing=False):
+    """Conservative classic ZIP check; ZIP64 and ambiguous layouts are deferred."""
+    handle.seek(0, 2)
+    length = handle.tell()
+    handle.seek(max(0, length - 65557))
+    tail = handle.read(65557)
+    pos = tail.rfind(b"PK\x05\x06")
+    if pos < 0 or len(tail) - pos < 22:
+        return "archive_directory_layout_unsupported"
+    disk, cd_disk, local_count, count, cd_size, cd_offset, comment = struct.unpack_from("<4H2IH", tail, pos+4)
+    if (pos + 22 + comment > len(tail) or
+            (not allow_trailing and pos + 22 + comment != len(tail)) or
+            disk or cd_disk or local_count != count):
+        return "archive_directory_layout_unsupported"
+    if count == 65535 or cd_size == 0xffffffff or cd_offset == 0xffffffff or tail[max(0,pos-20):pos-16] == b"PK\x06\x07":
+        return "archive_zip64_preflight_unsupported"
+    if cd_size > 1024 * 1024:
+        return "archive_directory_over_1_MiB"
+    end = length - len(tail) + pos
+    if cd_size > end or cd_offset > end - cd_size:
+        return "archive_directory_layout_unsupported"
+    handle.seek(end - cd_size)
+    directory = handle.read(cd_size)
+    cursor = entries = 0
+    while cursor < len(directory):
+        if len(directory)-cursor < 46 or directory[cursor:cursor+4] != b"PK\x01\x02":
+            return "archive_directory_layout_unsupported"
+        name, extra, comment = struct.unpack_from("<3H", directory, cursor+28)
+        cursor += 46 + name + extra + comment
+        entries += 1
+        if entries > MEMBER_COUNT_LIMIT:
+            return "archive_member_count_over_128"
+    if cursor != len(directory) or entries != count:
+        return "archive_directory_layout_unsupported"
+    return None
+
+
 def scan_firmware_file(
     path: Path, *, source_url: str | None = None,
     expected_sha256: str | None = None, expected_sha512: str | None = None,
     select_member: str | None = None,
 ) -> dict[str, Any]:
-    """Inspect supplied bytes without network access, execution, or disk extraction."""
+    """Inspect a private copy without network access, execution, or member extraction."""
     source_url = _source_url(source_url)
-    with path.open("rb") as handle:
-        data = handle.read(FILE_LIMIT + 1)
-    if not data or len(data) > FILE_LIMIT:
-        raise ProbeError("Firmware file must be nonempty and at most 64 MiB")
-    sha256 = hashlib.sha256(data).hexdigest()
-    sha512 = hashlib.sha512(data).hexdigest()
+    with capture_input(path, file_limit=FILE_LIMIT, buffer_limit=BUFFER_LIMIT,
+                       chunk_size=CHUNK_SIZE) as snapshot:
+        return _scan_snapshot(snapshot, path, source_url=source_url,
+                              expected_sha256=expected_sha256,
+                              expected_sha512=expected_sha512,
+                              select_member=select_member)
+
+
+def _scan_snapshot(
+    snapshot: InputSnapshot, path: Path, *, source_url: str | None,
+    expected_sha256: str | None, expected_sha512: str | None,
+    select_member: str | None,
+) -> dict[str, Any]:
+    data, size = snapshot.head, snapshot.size
+    sha256, sha512 = snapshot.sha256, snapshot.sha512
     matched = {
         "sha256": _check_expected(expected_sha256, sha256, 64, "SHA-256"),
         "sha512": _check_expected(expected_sha512, sha512, 128, "SHA-512"),
@@ -103,6 +157,7 @@ def scan_firmware_file(
     metadata_claims: list[dict[str, Any]] = []
     total_expanded = 0
     member_count = 0
+    archive_member_limit_reached = False
 
     def inspect_cms(payload: bytes, location: str) -> bool:
         """Read CMS-carried certificates; this does not check a signer or signature."""
@@ -204,68 +259,102 @@ def scan_firmware_file(
                 invalid_pem_count += 1
             offset = end
 
-    def inspect_archive(payload: bytes, prefix: str, *, selected: str | None = None) -> None:
-        nonlocal total_expanded, member_count
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            members = archive.infolist()
-            member_count += len(members)
-            if member_count > MEMBER_COUNT_LIMIT:
-                raise ProbeError("ZIP layers exceed 128 total members")
-            if selected is not None and sum(info.filename == selected and not info.is_dir()
-                                            for info in members) != 1:
-                raise ProbeError("Selected member must name exactly one top-level ZIP file")
-            for info in members:
-                if info.is_dir():
-                    continue
-                location = _display_name(prefix + info.filename)
-                member_inventory.append({"member": location, "size_bytes": info.file_size})
-                reason = None
-                if stat.S_ISLNK(info.external_attr >> 16):
-                    reason = "symlink"
-                elif info.flag_bits & 1:
-                    reason = "encrypted_member"
-                elif info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                    reason = "unsupported_compression"
-                elif info.file_size < 0:
-                    reason = "invalid_member_size"
-                elif info.file_size > MEMBER_LIMIT:
-                    reason = "member_over_8_MiB"
-                elif info.file_size > RATIO_LIMIT * max(1, info.compress_size):
-                    reason = "compression_ratio_over_100"
-                elif total_expanded + info.file_size > EXPANDED_LIMIT:
-                    reason = "total_expansion_over_64_MiB"
-                if reason:
+    def inspect_archive(payload: Any, prefix: str, *, selected: str | None = None) -> None:
+        nonlocal total_expanded, member_count, archive_member_limit_reached
+        # Preflight and parser use the same open handle.
+        with (io.BytesIO(payload) if isinstance(payload, bytes) else nullcontext(payload)) as handle:
+            reason = _zip_directory_preflight(handle, allow_trailing=(not prefix and cms_candidate))
+            if reason:
+                if select_member is not None:
+                    raise ProbeError("Selected archive rejected by preflight: " + reason)
+                archive_member_limit_reached = reason == "archive_member_count_over_128"
+                skipped.append({"member": prefix or _display_name(path.name), "reason": reason})
+                return
+            handle.seek(0)
+            with zipfile.ZipFile(handle) as archive:
+                members = archive.infolist()
+                member_count += len(members)
+                if member_count > MEMBER_COUNT_LIMIT:
+                    if selected is not None or select_member is not None:
+                        raise ProbeError("ZIP layers exceed 128 total members")
+                    archive_member_limit_reached = True
+                    skipped.append({"member": prefix or _display_name(path.name), "reason": "archive_member_count_over_128"})
+                    return
+                if selected is not None and sum(info.filename == selected and not info.is_dir()
+                                                for info in members) != 1:
+                    raise ProbeError("Selected member must name exactly one top-level ZIP file")
+                for info in members:
+                    if info.is_dir():
+                        continue
+                    location = _display_name(prefix + info.filename)
+                    member_inventory.append({"member": location, "size_bytes": info.file_size})
+                    reason = None
+                    if stat.S_ISLNK(info.external_attr >> 16):
+                        reason = "symlink"
+                    elif info.flag_bits & 1:
+                        reason = "encrypted_member"
+                    elif info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                        reason = "unsupported_compression"
+                    elif info.file_size < 0:
+                        reason = "invalid_member_size"
+                    elif info.file_size > MEMBER_LIMIT:
+                        reason = "member_over_256_MiB"
+                    elif info.file_size > RATIO_LIMIT * max(1, info.compress_size):
+                        reason = "compression_ratio_over_100"
+                    elif total_expanded + info.file_size > EXPANDED_LIMIT:
+                        reason = "total_expansion_over_512_MiB"
+                    if reason:
+                        if selected == info.filename:
+                            raise ProbeError(f"Selected ZIP member cannot be inspected: {reason}")
+                        skipped.append({"member": location, "reason": reason})
+                        continue
+                    if info.file_size > BUFFER_LIMIT:
+                        mh256, mh512 = hashlib.sha256(), hashlib.sha512()
+                        count = 0
+                        with archive.open(info) as handle:
+                            while chunk := handle.read(CHUNK_SIZE):
+                                count += len(chunk)
+                                if count > info.file_size or count > MEMBER_LIMIT:
+                                    raise ProbeError("ZIP member exceeds bounded size")
+                                mh256.update(chunk)
+                                mh512.update(chunk)
+                        if count != info.file_size:
+                            raise ProbeError("ZIP member size differs from bounded read")
+                        total_expanded += count
+                        member_inventory[-1].update(sha256=mh256.hexdigest(), sha512=mh512.hexdigest(), inspection_mode="hash_only")
+                        skipped.append({"member": location, "reason": "large_member_hash_only_parser_pending"})
+                        continue
+                    with archive.open(info) as handle:
+                        member_bytes = handle.read(BUFFER_LIMIT + 1)
+                    if len(member_bytes) > MEMBER_LIMIT or len(member_bytes) != info.file_size:
+                        raise ProbeError("ZIP member size differs from bounded read")
+                    member_inventory[-1].update(sha256=hashlib.sha256(member_bytes).hexdigest(), sha512=hashlib.sha512(member_bytes).hexdigest(), header_format_hint=detect_header(member_bytes[:4096]))
+                    total_expanded += len(member_bytes)
+                    nested = zipfile.is_zipfile(io.BytesIO(member_bytes))
                     if selected == info.filename:
-                        raise ProbeError(f"Selected ZIP member cannot be inspected: {reason}")
-                    skipped.append({"member": location, "reason": reason})
-                    continue
-                with archive.open(info) as handle:
-                    member_bytes = handle.read(MEMBER_LIMIT + 1)
-                if len(member_bytes) > MEMBER_LIMIT or len(member_bytes) != info.file_size:
-                    raise ProbeError("ZIP member size differs from bounded read")
-                total_expanded += len(member_bytes)
-                nested = zipfile.is_zipfile(io.BytesIO(member_bytes))
-                if selected == info.filename:
-                    if not nested:
-                        raise ProbeError("Selected ZIP member is not a readable nested ZIP")
-                    inspect_archive(member_bytes, location + "!/")
-                elif nested or member_bytes.startswith(b"PK\x03\x04"):
-                    skipped.append({"member": location, "reason": "nested_archive_not_inspected"})
-                else:
-                    inspect(member_bytes, location)
+                        if not nested:
+                            raise ProbeError("Selected ZIP member is not a readable nested ZIP")
+                        inspect_archive(member_bytes, location + "!/")
+                    elif nested or member_bytes.startswith(b"PK\x03\x04"):
+                        skipped.append({"member": location, "reason": "nested_archive_not_inspected"})
+                    else:
+                        inspect(member_bytes, location)
 
-    cms_candidate = data.startswith(b"\x30") and CMS_OID in data[:64]
-    is_zip = zipfile.is_zipfile(io.BytesIO(data))
-    if data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) and not is_zip:
+
+    cms_candidate = size <= BUFFER_LIMIT and data.startswith(b"\x30") and CMS_OID in data[:64]
+    is_zip = zipfile.is_zipfile(snapshot.stream) if size > BUFFER_LIMIT else zipfile.is_zipfile(io.BytesIO(data))
+    if size <= BUFFER_LIMIT and data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) and not is_zip:
         raise ProbeError("Cannot safely inspect ZIP: invalid archive")
+    if size > BUFFER_LIMIT and not is_zip:
+        skipped.append({"member": _display_name(path.name), "reason": "large_file_hash_only_parser_pending"})
     if select_member is not None and not is_zip:
         raise ProbeError("--select-member requires a ZIP container")
     try:
         if is_zip:
             if cms_candidate:
                 inspect_cms(data, _display_name(path.name))
-            inspect_archive(data, "", selected=select_member)
-        else:
+            inspect_archive(snapshot.stream if size > BUFFER_LIMIT else data, "", selected=select_member)
+        elif size <= BUFFER_LIMIT:
             inspect(data, _display_name(path.name))
     except (zipfile.BadZipFile, RuntimeError, EOFError, OSError, ValueError,
             NotImplementedError, zlib.error) as exc:
@@ -276,11 +365,27 @@ def scan_firmware_file(
     return {
         "kind": "firmware_file_inspection", "source": path.name,
         "source_url": source_url, "source_url_verified": False,
-        "file_sha256": sha256, "file_sha512": sha512, "size_bytes": len(data),
+        "file_sha256": sha256, "file_sha512": sha512, "size_bytes": size,
+        "input_consistency": {
+            "mode": "private_temporary_snapshot",
+            "hash_and_inspection_same_capture": True,
+            "source_metadata_checks": "passed",
+            "source_authenticity": "unknown",
+        },
         "operator_supplied_hash_matches": matched,
         "file_format": ("cms_signeddata_with_zip" if is_cms else "zip") if is_zip
                        else ("cms_signeddata" if is_cms else "raw_or_opaque_binary"),
+        "header_format_hint": detect_header(data[:4096]),
+        "header_hint_verified": False,
+        "pqc_embedded_material": {**locate_pqc_material(data), "firmware_bytes": size, "input_is_full_firmware": len(data) == size},
+        "pqc_public_key_structure": (recognize_mlkem_spki(data) or recognize_mldsa_spki(data) or recognize_slhdsa_spki(data)) if size <= 4096 else None,
+        "hash_bytes_read": size,
+        "inspection_mode": "hash_only" if size > BUFFER_LIMIT and not is_zip else "bounded_static",
+        "file_extension": path.suffix.lower(),
         "inspected_regions": inspected, "skipped_members": skipped,
+        "archive_member_limit_reached": archive_member_limit_reached,
+        "archive_member_entries_seen": member_count if not archive_member_limit_reached else None,
+        "archive_member_scan_status": "partial_member_limit" if archive_member_limit_reached else "limit_not_triggered",
         "selected_member": _display_name(select_member) if select_member is not None else None,
         "member_inventory": member_inventory, "cms_objects": cms_objects,
         "package_metadata_claims": metadata_claims,

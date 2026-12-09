@@ -111,20 +111,31 @@ class ScannerTests(unittest.TestCase):
             key_path.write_bytes(self.key_pem)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(str(cert_path), str(key_path))
+            # This fixture tests observation, not session resumption. Avoid
+            # post-handshake ticket writes racing the observation-only client.
+            context.num_tickets = 0
             server = socket.socket()
+            server.settimeout(5)
             server.bind(("127.0.0.1", 0))
             server.listen(1)
             port = server.getsockname()[1]
             errors = []
 
+            handshake_done = threading.Event()
+
             def serve():
+                stage = "accept"
                 try:
                     with server:
                         conn, _ = server.accept()
-                        with context.wrap_socket(conn, server_side=True):
-                            pass
+                        with conn:
+                            conn.settimeout(5)
+                            stage = "handshake"
+                            with context.wrap_socket(conn, server_side=True):
+                                handshake_done.set()
+                                stage = "close"
                 except Exception as exc:
-                    errors.append(exc)
+                    errors.append((stage, repr(exc)))
 
             thread = threading.Thread(target=serve, daemon=True)
             thread.start()
@@ -140,6 +151,7 @@ class ScannerTests(unittest.TestCase):
             finding = json.loads(output.read_text())["observations"][0]
             self.assertFalse(errors)
             self.assertFalse(thread.is_alive())
+            self.assertTrue(handshake_done.is_set())
             self.assertEqual(finding["key_exchange_status"], "unknown")
             self.assertEqual(finding["connected_ip"], "127.0.0.1")
             self.assertEqual(finding["server_name"], "lab-device.local")

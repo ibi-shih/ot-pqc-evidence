@@ -234,6 +234,11 @@ def _firmware(
 ) -> None:
     """Attach a supplied package hash and leads without claiming device deployment."""
     observed = entry["observation"]
+    if "worker_execution" in observed and (
+            not isinstance(observed["worker_execution"], dict)
+            or observed["worker_execution"].get("status") != "completed"
+            or observed["worker_execution"].get("os_limits_applied") is not True):
+        raise ProbeError("Incomplete worker inspection cannot be exported or compared as completed firmware evidence")
     sha256, sha512 = observed.get("file_sha256"), observed.get("file_sha512")
     if (not isinstance(sha256, str) or not SHA256.fullmatch(sha256)
             or not isinstance(sha512, str) or not re.fullmatch(r"[0-9a-fA-F]{128}", sha512)):
