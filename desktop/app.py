@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from . import model as m
 from ot_pqc.scanner import ProbeError
+from .pqc_panel import PQCPanel
 
 NAVY = "#161616"
 BLUE = "#0f62fe"
@@ -24,14 +25,16 @@ ASSETS = Path(__file__).parent / "assets"
 FONT = "Microsoft JhengHei UI"
 
 
-class App:
-    def __init__(self, root):
+class App(PQCPanel):
+    def __init__(self, root, *, startup_selftest=True):
         self.root = root
         self.workspace = m.Workspace()
         self.page = "overview"
         self.busy = False
         self.events = queue.Queue()
         self.source_paths = {}
+        self.pqc_capability = None
+        self.pqc_last_message = ""
         self.search = tk.StringVar()
         self.search.trace_add("write", lambda *_: self.refresh_table())
         self.root.title("量盾 1.0｜離線 PQC 證據工作台")
@@ -50,6 +53,8 @@ class App:
         self.root.bind("<Escape>", lambda _: self.root.focus_set())
         self.show("overview")
         self.root.after(100, self.poll)
+        if startup_selftest:
+            self.root.after(300, self.pqc_startup_test)
 
     def setup_style(self):
         style = ttk.Style(self.root)
@@ -88,16 +93,18 @@ class App:
         self.load_art(art, 110, dark=True)
         self.label(self.sidebar, "分析工作區", 10, "#8d8d8d").pack(anchor="w", padx=21, pady=(3, 12))
         names = [("overview", "工作總覽"), ("analysis", "新增離線分析"), ("cards", "設備證據卡"),
+                 ("pqc", "PQC 核心與遷移"),
                  ("reports", "報告與版本比較"), ("export", "交付與匯出"), ("settings", "設定與說明")]
         self.nav = {}
         for key, label in names:
             b = tk.Button(self.sidebar, text="   " + label, anchor="w", command=lambda k=key: self.show(k),
                           font=(FONT, 11), bg="#262626", fg="#c6c6c6", activebackground="#393939",
-                          activeforeground="white", relief="flat", bd=0, padx=13, pady=15,
+                          activeforeground="white", relief="flat", bd=0, padx=13, pady=10,
                           takefocus=True, highlightthickness=1, highlightbackground="#262626", highlightcolor="#78a9ff")
             b.pack(fill="x"); self.nav[key] = b
         bottom = tk.Frame(self.sidebar, bg="#262626"); bottom.pack(side="bottom", fill="x", padx=20, pady=22)
-        self.label(bottom, "●  離線分析引擎已整合", 10, "#42be65").pack(anchor="w")
+        self.pqc_sidebar = self.label(bottom, "●  PQC 核心待自測", 10, "#f1c21b")
+        self.pqc_sidebar.pack(anchor="w")
         self.label(bottom, "引擎基準 0.9.03\n資料與報告保存在本機", 9, "#a8a8a8").pack(anchor="w", pady=(9, 0))
         right = tk.Frame(body, bg=BG); right.pack(side="left", fill="both", expand=True)
         strip = tk.Frame(right, bg="white", height=54); strip.pack(fill="x"); strip.pack_propagate(False)
@@ -155,6 +162,7 @@ class App:
         for key, b in self.nav.items():
             b.configure(bg="#393939" if key == page else "#262626", fg="white" if key == page else "#c6c6c6")
         names = {"overview": "工作總覽", "analysis": "新增離線分析", "cards": "設備證據卡",
+                 "pqc": "PQC 核心與遷移",
                  "reports": "報告與版本比較", "export": "交付與匯出", "settings": "設定與說明"}
         self.breadcrumb.configure(text="本機工作區  /  " + names[page])
         getattr(self, "page_" + page)()
@@ -172,6 +180,10 @@ class App:
 
     def page_overview(self):
         self.heading("從檔案開始，讓判斷有據可查。", "選取本機韌體與文件，以離線分析、證據卡與人工覆核，整理設備的 PQC 升級線索。")
+        if self.pqc_capability:
+            passed = self.pqc_capability.get("result") == "passed"
+            self.label(self.content, "PQC 核心自測通過：ML-KEM-768／ML-DSA-65／HPKE 檔案保護" if passed else "PQC 核心自測未通過，請查看驗收紀錄",
+                       11, "#198038" if passed else "#a2191f", True, wraplength=670).pack(anchor="w", pady=(0, 14))
         hero = tk.Frame(self.content, bg="#102a43"); hero.pack(fill="x", pady=(0, 18))
         art = tk.Frame(hero, bg="#102a43", width=175, height=170); art.pack(side="right", padx=25); art.pack_propagate(False)
         self.load_art(art, 145)
@@ -281,7 +293,17 @@ class App:
             while True:
                 kind, value = self.events.get_nowait()
                 self.busy = False
-                if kind == "analysis_done":
+                if kind == "pqc_done":
+                    self.pqc_finish(value)
+                elif kind == "pqc_error":
+                    if value["capability"]:
+                        self.pqc_capability = {"result": "failed", "reason": value["message"]}
+                        self.pqc_sidebar.configure(text="●  PQC 核心驗收未通過", fg="#fa4d56")
+                    self.pqc_last_message = value["title"] + "未通過：" + value["message"]
+                    self.status.set(value["title"] + "未通過")
+                    self.show("pqc")
+                    self.error(value["message"])
+                elif kind == "analysis_done":
                     try:
                         summary = self.workspace.add_report(value)
                         self.source_paths[summary["id"]] = value
@@ -527,7 +549,8 @@ class App:
             ("版本", f"桌面 UI {m.UI_VERSION}；分析引擎基準 {m.ENGINE_VERSION}。"),
             ("資料保存", "工作區先保留在記憶體。請用「檔案 → 另存工作區」保存，開啟舊工作區可還原。輸出採另存新檔，不覆寫既有結果。"),
             ("分析能力", "離線韌體／憑證觀察、隔離 worker 資源限制、版本觀察比較、證據整理及部分 CBOM。過程不執行韌體，也不會啟動網路探測。"),
-            ("判讀範圍", "候選演算法、原廠文件、已裝版本及現場協商各自核對。整體 PQC 就緒保持未知；不提供病毒查殺、設備認證或 SSH 指令攔截。"),
+            ("PQC 實作", "ML-KEM-768、ML-DSA-65 與 HPKE 檔案保護可在本機實際驗收。加密、還原認證及原檔比對分別記錄；匯入舊紀錄會標記為未重新執行。"),
+            ("判讀範圍", "本機檔案的 PQC 作業依實際運算判定。設備通訊仍需核對指定設備、協定、設定與對端；既有韌體觀察不等同整機就緒。"),
             ("PQC 圖案", "量盾原創盾牌、金鑰與量子軌道的品牌識別。不是 IBM 產品、認證標章或設備就緒證明。"),
             ("鍵盤操作", "Tab 移動焦點，Enter 或空白鍵啟動按鈕。Ctrl+S 另存工作區、Ctrl+O 開啟工作區。日期使用 YYYY-MM-DD。")]:
             self.label(p, title, 12, BLUE, True).pack(anchor="w", padx=22, pady=(18, 5))

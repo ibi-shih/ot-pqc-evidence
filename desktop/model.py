@@ -12,7 +12,7 @@ from pathlib import Path
 from ot_pqc import __version__ as ENGINE_VERSION
 from ot_pqc.safe_output import write_new
 
-UI_VERSION = "1.0.0-preview.2"
+UI_VERSION = "1.0.0-preview.3"
 SCHEMA = "liangdun.desktop.workspace/1"
 STAGES = {"vendor": "原廠公告", "version": "版本核對", "config": "設定核對",
           "peer": "對端核對", "test": "現場測試", "signoff": "工程簽核"}
@@ -170,6 +170,7 @@ class Workspace:
     def __init__(self):
         self.cards = []
         self.reports = []
+        self.pqc_operations = []
         self.dirty = False
 
     def add_card(self, card):
@@ -193,7 +194,7 @@ class Workspace:
 
     def document(self):
         return {"schema": SCHEMA, "ui_version": UI_VERSION, "engine_version": ENGINE_VERSION,
-                "cards": self.cards, "reports": self.reports}
+                "cards": self.cards, "reports": self.reports, "pqc_operations": self.pqc_operations}
 
     def load(self, path):
         obj, _ = bounded_json(path, limit=8_000_000)
@@ -215,7 +216,23 @@ class Workspace:
             if len(row["sha256"]) != 64 or any(c not in "0123456789abcdef" for c in row["sha256"]):
                 raise ValueError("報告指紋格式錯誤")
             reports.append(row)
-        self.cards, self.reports, self.dirty = checked.cards, reports, False
+        operations = obj.get("pqc_operations", [])
+        allowed = {"schema", "operation", "result", "performed_at", "scope", "cryptography_version", "key_trust_basis",
+                   "algorithms", "public_key_fingerprints", "private_key_storage", "profile", "plaintext_bytes",
+                   "source_sha256", "envelope_sha256", "recipient_fingerprint_sha256", "recovery_validation",
+                   "restored_sha256", "restored_bytes", "original_comparison", "algorithm", "file_sha256",
+                   "signer_fingerprint_sha256", "signature_file_sha256", "verification_origin"}
+        if not isinstance(operations, list) or len(operations) > 100:
+            raise ValueError("PQC 作業紀錄格式錯誤")
+        clean = []
+        for record in operations:
+            if (not isinstance(record, dict) or set(record) - allowed
+                or record.get("schema") != "liangdun.pqc.operation/1"
+                or record.get("scope") != "local_file_pqc_operations"
+                or len(json.dumps(record)) > 65536):
+                raise ValueError("不支援的 PQC 作業紀錄")
+            clean.append({**record, "verification_origin": "imported_record_not_reexecuted"})
+        self.cards, self.reports, self.pqc_operations, self.dirty = checked.cards, reports, clean, False
 
     def save(self, path):
         data = (json.dumps(self.document(), ensure_ascii=False, indent=2) + "\n").encode("utf-8")

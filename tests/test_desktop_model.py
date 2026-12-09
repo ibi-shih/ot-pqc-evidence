@@ -56,6 +56,21 @@ class DesktopModelTests(unittest.TestCase):
             with self.assertRaises(Exception): m.save_json(p, {"replace": True})
             self.assertEqual(p.read_text(), "keep")
 
+    def test_imported_pqc_history_is_not_new_execution_proof(self):
+        w = m.Workspace()
+        w.pqc_operations = [{"schema": "liangdun.pqc.operation/1", "scope": "local_file_pqc_operations",
+                             "operation": "pqc_restore", "result": "migration_verified"}]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"workspace.json"; w.save(path)
+            restored = m.Workspace(); restored.load(path)
+            self.assertEqual(restored.pqc_operations[0]["verification_origin"], "imported_record_not_reexecuted")
+            self.assertNotIn("program_capability", restored.document())
+            before = copy.deepcopy(restored.pqc_operations)
+            bad = w.document(); bad["pqc_operations"][0]["password"] = "secret must not be an exported field"
+            path = Path(d)/"bad.json"; path.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError): restored.load(path)
+            self.assertEqual(restored.pqc_operations, before)
+
     def test_report_sha_partial_unknown_and_size(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/"report.json"

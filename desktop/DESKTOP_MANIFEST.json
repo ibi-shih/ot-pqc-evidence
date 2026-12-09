@@ -1,14 +1,18 @@
 {
   "files": {
-    "desktop/README_\u684c\u9762\u7248.md": "4c7c9e033072914511671f4094818bf916f6210147cdd605a4b4ed8d23a26be5",
+    "desktop/README_\u684c\u9762\u7248.md": "1b4f19a05581650d9b52ea44d8ad15aa574ed0a09c62c1d603dac4de1bff1930",
     "desktop/__init__.py": "013c5cd712f579df94c427cdac8b5b6558b84ec6cd1ebfbb8e82ac36e35814ba",
-    "desktop/app.py": "426d1958d9c9caf14105461022bcdb86e62a885353b2e94d052286927bdae452",
+    "desktop/app.py": "a802905d6c364ddb7fb27f50fda1ab438cac619f3a9b9e44575a6b3c3fdc8e61",
     "desktop/assets/quantum-shield.png": "502d9dd3da0121687c432e76a7346782fd9e0d0567c8b8a4a88871efa07d8637",
     "desktop/build-requirements.lock": "4e02c568eb1e27b45a1c4a126e02c7a45d6836c2d1ceb18149606e0fc171cb6f",
-    "desktop/build_windows.py": "ea3257f7e97fb4441674933917936fad6635ef5632b307d70a72ad545d4293d2",
-    "desktop/model.py": "96db920d84f2cbdb8cc9affb8760e409f1009e34aade78d5f03733e2814b7e78",
-    "desktop/smoke.py": "99ebfe906a2d2ca4e234b1e1898f2848e2ffa01d8e438b5999f5d58e5eb14e17",
-    "desktop_launch.py": "e3d5851be08d4e29fc70744b7f9365ecb646cb3025bd65518d9cde92471b2dac"
+    "desktop/build_windows.py": "687728b38d2b119923d53b6ab9ea41b7aef2b2ba2ae5583b73c3bc594f070b74",
+    "desktop/model.py": "0a82c4b5230172e905eaf8956eb01bcb7e6318941a3171edd4d66596ef97e9e5",
+    "desktop/pqc_core.py": "38972a8aa0703ea9bc7fa77255d14053d3501b707f19b24dae38a340b04e7bd5",
+    "desktop/pqc_panel.py": "542ec0665355b0c63f580c7b4e0322628d86fba1693c2f25ef5b0f96401e87f7",
+    "desktop/smoke.py": "8889bd97572a76c2bcb342f8cce17cf1c4cfc1ab016b96654526e91e82167c4f",
+    "desktop_launch.py": "e3d5851be08d4e29fc70744b7f9365ecb646cb3025bd65518d9cde92471b2dac",
+    "tests/test_desktop_model.py": "11265fabdd9a93076945c6a37b53ca7910217d5a8db793b66290b6d2e962577d",
+    "tests/test_pqc_core.py": "51981ab5dc38139926914c8ec80d6939d1540250aae0d1c241224bdeaa39e699"
   },
   "schema": "liangdun-desktop-source/1"
 }

@@ -5,6 +5,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 import traceback
 import zipfile
 from pathlib import Path
@@ -12,7 +13,7 @@ from pathlib import Path
 
 def main():
     output = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd()
-    result = {"ui_version": "1.0.0-preview.2", "platform": sys.platform,
+    result = {"ui_version": "1.0.0-preview.3", "platform": sys.platform,
               "frozen": bool(getattr(sys, "frozen", False)), "checks": [], "status": "running"}
     def check(name, condition):
         if not condition: raise AssertionError(name)
@@ -24,18 +25,33 @@ def main():
     socket.socket.connect = no_network
     try:
         from desktop import model as m
+        from desktop import pqc_core as pqc
         from desktop.app import App
         import tkinter as tk
-        root = tk.Tk(); app = App(root); root.update()
+        root = tk.Tk(); app = App(root, startup_selftest=False); root.update()
+        ui_errors = []
+        app.error = lambda message: ui_errors.append(str(message))
+        def native_job(action, title, *, capability=False):
+            app.pqc_job(action, title, capability=capability)
+            deadline = time.monotonic() + 30
+            while app.busy and time.monotonic() < deadline:
+                root.update(); time.sleep(0.01)
+            root.update()
+            if app.busy or ui_errors: raise AssertionError("Native PQC job failed: " + repr(ui_errors))
+            return app.pqc_capability if capability else app.workspace.pqc_operations[-1]
         check("native_window_created", root.winfo_exists() and root.winfo_width() >= 940)
         result["window_geometry"] = root.geometry()
         result["screen_size"] = [root.winfo_screenwidth(), root.winfo_screenheight()]
         check("original_pqc_art_loaded", bool(app.images))
         app.load_demo(); root.update(); check("native_cards_table", len(app.table.get_children()) == 2)
-        for page in ("overview", "analysis", "cards", "reports", "export", "settings"):
+        capability = native_job(pqc.capability_selftest, "PQC 核心能力驗收", capability=True)
+        check("frozen_real_pqc_13_cases", capability["result"] == "passed" and len(capability["checks"]) == 13)
+        result["pqc_capability"] = capability
+        check("native_pqc_capability_status_from_job", "自測通過" in app.pqc_sidebar.cget("text"))
+        for page in ("overview", "analysis", "pqc", "cards", "reports", "export", "settings"):
             app.show(page); root.update()
             check("native_page_" + page, bool(app.content.winfo_children()))
-        app.show("overview"); root.update()
+        app.show("pqc"); root.update()
         # Optional actual native screenshot of the generated-data overview.
         try:
             from PIL import ImageGrab
@@ -46,6 +62,21 @@ def main():
             result["screenshot_unavailable"] = str(exc)
         with tempfile.TemporaryDirectory(prefix="liangdun-native-acceptance-") as temp:
             folder = Path(temp)
+            plaintext = folder / "local-file.dat"
+            plaintext.write_bytes(b"Liangdun synthetic PQC file migration acceptance\x00" * 120)
+            password = "Temporary-smoke-only-password"
+            keys, key_receipt = pqc.generate_keyset(folder, password)
+            sealed, restored = folder/"protected.json", folder/"restored.dat"
+            encryption = native_job(lambda: pqc.seal_file(plaintext, sealed, keys/"kem.public.json"), "PQC 檔案加密")
+            recovery = native_job(lambda: pqc.restore_file(sealed, restored, keys/"kem.private.pem", password, original=plaintext), "PQC 遷移驗收")
+            check("frozen_pqc_file_migration_verified", recovery["result"] == "migration_verified" and restored.read_bytes() == plaintext.read_bytes())
+            check("native_pqc_migration_result_displayed", "遷移驗收通過" in app.pqc_last_message)
+            signature = folder / "signature.json"
+            signing = native_job(lambda: pqc.sign_file(plaintext, signature, keys/"sign.private.pem", password), "ML-DSA 檔案簽章")
+            verification = native_job(lambda: pqc.verify_file(plaintext, signature, keys/"sign.public.json"), "ML-DSA 簽章驗證")
+            check("frozen_mldsa_file_signature_verified", verification["result"] == "signature_valid")
+            app.workspace.pqc_operations = [key_receipt, encryption, recovery, signing, verification]
+            result["pqc_file_operations"] = app.workspace.pqc_operations
             firmware = folder / "synthetic_fixture.zip"
             with zipfile.ZipFile(firmware, "w") as z:
                 z.writestr("notes.txt", "Synthetic test bytes only; ML-KEM not proof of use.")
@@ -66,6 +97,7 @@ def main():
             backup = folder / "workspace.json"; app.workspace.save(backup)
             restored = m.Workspace(); restored.load(backup)
             check("workspace_roundtrip", len(restored.cards) == 2 and len(restored.reports) == 1)
+            check("pqc_imported_history_not_reexecuted", len(restored.pqc_operations) == 5 and all(r["verification_origin"] == "imported_record_not_reexecuted" for r in restored.pqc_operations))
         app.workspace.dirty = False
         root.destroy()
         result["status"] = "PASS"
