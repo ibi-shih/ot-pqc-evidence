@@ -12,8 +12,9 @@ from pathlib import Path
 
 
 def main():
+    from desktop.model import UI_VERSION
     output = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd()
-    result = {"ui_version": "1.0.0-preview.4", "platform": sys.platform,
+    result = {"ui_version": UI_VERSION, "platform": sys.platform,
               "frozen": bool(getattr(sys, "frozen", False)), "checks": [], "status": "running"}
     def check(name, condition):
         if not condition: raise AssertionError(name)
@@ -88,6 +89,9 @@ def main():
             managers=[w for w in root.winfo_children() if isinstance(w,tk.Toplevel)]
             check('native_vendor_bulletin_manager',len(managers)==1 and '原廠公告' in managers[0].title())
             managers[0].destroy(); root.update()
+            editor=app.bulletin_editor(); root.update()
+            check('native_transcription_editor_created',editor['window'].winfo_exists() and len(editor['book'].tabs())==3)
+            editor['window'].destroy(); root.update()
             try:
                 from PIL import ImageGrab
                 bounds=(root.winfo_rootx(),root.winfo_rooty(),root.winfo_rootx()+root.winfo_width(),root.winfo_rooty()+root.winfo_height())
@@ -131,6 +135,56 @@ def main():
             check("workspace_roundtrip", len(restored.cards) == 3 and len(restored.reports) == 1)
             check('frozen_bulletin_and_device_check_roundtrip',len(restored.vendor_bulletins)==1 and vc.check_card(restored.cards[-1],restored.vendor_bulletins)['status']=='upgrade_plan_ready')
             check("pqc_imported_history_not_reexecuted", len(restored.pqc_operations) == 5 and all(r["verification_origin"] == "imported_record_not_reexecuted" for r in restored.pqc_operations))
+            app.workspace.dirty=False
+            app.pqc_last_message='原始檔已改變或選取錯誤'
+            app.restore_workspace(backup); app.show('pqc'); root.update()
+            check('native_loaded_workspace_replaces_stale_result','匯入歷史' in app.pqc_last_message and '原始檔已改變' not in app.pqc_last_message)
+            check('native_history_marks_imported_not_reexecuted',len(app.pqc_history_table.get_children())==5 and
+                  all('未重新執行' in str(app.pqc_history_table.item(i,'values')) for i in app.pqc_history_table.get_children()))
+            from desktop.delivery import build_delivery
+            delivery=folder/'delivery.zip'; delivery_receipt=build_delivery(delivery,app.workspace)
+            with zipfile.ZipFile(delivery) as z:
+                check('frozen_delivery_bundle_readable_sources_and_checks',z.testzip() is None and
+                      all(name in z.namelist() for name in ['report.txt','checks.csv','checks.json','device-evidence.json','SHA256SUMS.json']))
+            check('frozen_delivery_retains_three_device_scope',delivery_receipt['devices']==3)
+            # Exercise native transcription fields and Save, with generated text
+            # and scripted local destination; no real-vendor support is claimed.
+            from unittest.mock import patch
+            from datetime import date
+            from desktop import bulletin_editor as be
+            source=folder/'synthetic-ssh.txt'
+            source.write_bytes(b'SYNTHETIC ONLY. LabBox H1 SSH correction 3.17 and later.\n')
+            editor=app.bulletin_editor(); root.update()
+            fields={'bulletin_id':'SYNTHETIC-SSH','vendor':'FixtureVendor','title':'合成 SSH 修正，非實際廠牌公告',
+                    'url':'https://vendor.example.invalid/ssh','published_on':date.today().isoformat(),
+                    'rule_id':'SSH-H1','model':'LabBox','hardware':'H1','protocol':'SSH','algorithm':'',
+                    'supported':'3.17','target_version':'3.17','reviewed_by':'synthetic-acceptance',
+                    'reviewed_on':date.today().isoformat(),'review_due':str(date.today().year+1)+'-12-28',
+                    'data_kind':'合成示範'}
+            for key,value in fields.items(): editor['values'][key].set(value)
+            editor['texts']['quote'].insert('1.0',source.read_text(encoding='utf-8').strip())
+            editor['source'].set(str(source)); editor['confirmed'].set(True)
+            with patch.object(be.filedialog,'askdirectory',return_value=str(folder)),patch.object(be.messagebox,'showinfo'):
+                editor['save']()
+            root.update()
+            check('native_transcription_saved_source_and_v2_rule',len(app.workspace.vendor_bulletins)==2 and
+                  app.workspace.vendor_bulletins[-1]['schema']==vc.SCHEMA_V2)
+            safety=app.workspace.vendor_bulletins[-1]
+            check('frozen_security_fix_not_pqc_claim',safety['rules'][0]['claim_type']=='security_fix' and safety['rules'][0]['algorithm']=='')
+            check('frozen_open_ended_version_range',vc.version_supported(safety['rules'][0],'100.0') and not vc.version_supported(safety['rules'][0],'3.16'))
+            wrong=folder/'different-content.txt'; wrong.write_bytes(b'intentionally different synthetic content')
+            app.pqc_job(lambda:pqc.verify_file(wrong,signature,keys/'sign.public.json'),'ML-DSA 簽章驗證')
+            deadline=time.monotonic()+30
+            while app.busy and time.monotonic()<deadline:
+                root.update(); time.sleep(0.01)
+            root.update()
+            failure=app.workspace.pqc_operations[-1]
+            check('native_failed_verification_retained_with_hash_diagnostics',not app.busy and failure['result']=='failed' and
+                  failure['error_code']=='file_content_mismatch' and 'actual_file_sha256' in failure['error_details'])
+            failure_backup=folder/'failure-workspace.json'; app.workspace.save(failure_backup)
+            app.restore_workspace(failure_backup); app.show('pqc'); root.update()
+            check('native_failure_history_roundtrip',app.workspace.pqc_operations[-1]['result']=='failed' and
+                  app.workspace.pqc_operations[-1]['verification_origin']=='imported_record_not_reexecuted')
         app.workspace.dirty = False
         root.destroy()
         result["status"] = "PASS"

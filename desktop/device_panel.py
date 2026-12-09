@@ -13,12 +13,13 @@ from . import vendor_check as vc
 
 def result_text(result):
     lines = [result['label'], '', *result['findings'], '',
+             '聲明類型：'+vc.CLAIMS.get(result.get('claim_type'),'尚未選定適用規則'),
              '核對對象：'+result['asset_id'], '核對日期：'+result['checked_on'],
              '資料類型：'+('合成示範' if result['data_kind']=='synthetic' else '授權去識別清單'),
              '這份結果不代表設備已升級或已啟用 PQC。', '']
     if result.get('installed_version'):
         lines += ['清單記錄的現場版本：'+result['installed_version'], '公告目標版本：'+result['target_version'],
-                  '公告演算法：'+result['algorithm'], '']
+                  '公告演算法：'+(result['algorithm'] or '一般安全修正，不宣告 PQC 演算法'), '']
     if result['upgrade_path']: lines += ['公告明列的升級順序：'+' → '.join(result['upgrade_path']), '']
     if result['requirements']:
         lines += ['升級條件：']
@@ -36,6 +37,10 @@ def result_text(result):
                   '規則轉錄覆核：'+source['reviewed_by']+' / '+source['reviewed_on'],
                   '原文檔：'+source['source_file'], '原文 SHA-256：'+source['source_sha256'],
                   '規則包 SHA-256：'+source['bulletin_sha256'], '原文引句：', source['quote'], '']
+    else:
+        for candidate in result.get('candidate_sources',[]):
+            lines += ['待確認公告：'+candidate['bulletin_id']+' / '+candidate['rule_id'],
+                      '來源網址：'+candidate['url'], '原文引句：'+candidate['quote'], '']
     lines += ['程式核對提供的文件、規則與清單是否一致；不自動認證原廠身分，也不連線讀取設備。',
               '公告原文、版本清單或規則更新後會重新計算；設定、對端、現場協商及簽核仍各自留證。']
     return '\n'.join(lines)
@@ -103,6 +108,7 @@ class DevicePanel:
             refresh(); self.show('cards'); self.status.set('公告已從工作區移除；原始檔案保留')
         bar=tk.Frame(win); bar.pack(fill='x',padx=20,pady=15)
         self.button(bar,'匯入公告核對包',lambda:self.import_vendor_bulletin(refresh),True).pack(side='left')
+        self.button(bar,'人工轉錄公告',self.bulletin_editor).pack(side='left',padx=8)
         self.button(bar,'移除選取公告（保留原檔）',remove).pack(side='left',padx=8)
         self.button(bar,'關閉',win.destroy).pack(side='right')
         refresh()
