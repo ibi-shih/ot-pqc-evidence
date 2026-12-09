@@ -20,6 +20,13 @@ def main():
                "--name", "量盾", "--icon", str(ico), "--add-data", str(logo) + ";desktop/assets",
                "--hidden-import", "ot_pqc.firmware_worker", "--hidden-import", "desktop.smoke",
                "--exclude-module", "pytest", "--exclude-module", "IPython", str(ROOT / "desktop_launch.py")]
+    # CPython 3.15's combined abi3/abi3t cryptography wheel links python3t.dll.
+    # On standard GIL builds the compatibility shim lives outside the DLL
+    # search paths scanned by PyInstaller; bundle that official shim explicitly.
+    shim = Path(sys.base_prefix) / "abi3t-compat/python3t.dll"
+    if not shim.is_file():
+        raise RuntimeError("CPython ABI compatibility shim not found: " + str(shim))
+    command[3:3] = ["--add-binary", str(shim) + ";."]
     subprocess.run(command, cwd=ROOT, check=True)
     output = ROOT / "dist/量盾"
     exe = output / "量盾.exe"
