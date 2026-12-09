@@ -2,6 +2,15 @@
 
 Development round 2: gated parser workers with OS budgets. Not a release or security certification.
 
+Round 4 adds safe report output on Windows/Linux: user-selected CLI and environment
+report filenames must be new. JSON/CSV/ZIP content is completed and synced in a
+random sibling before publication; existing files are not overwritten. Linked
+directory ancestors are rejected. Batch checkpoints can update only identities
+created by that run, and ZIP packaging reads an explicit bounded report/log
+roster by handle. Choose another filename when an output exists; there is no
+overwrite switch. Unsupported publication primitives fail closed. See
+[round 4 validation](V09_ROUND4_VALIDATION.md) for scope and platform limits.
+
 Round 3 adds locked dependency installation and offline source/dependency
 provenance. Use the current [locked installation instructions](V09_ROUND3_VALIDATION.md)
 for Windows/Linux CPython 3.11, 3.12 or 3.15. Install the seven pinned wheel

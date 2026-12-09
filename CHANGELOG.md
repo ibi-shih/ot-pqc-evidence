@@ -2,6 +2,12 @@
 
 ## 0.9.03 — 2026-12-08 (development round 2)
 
+- Round 4: prevent overwriting user-selected outputs, publish complete reports
+  and ZIPs from exclusive staging files, guard directory ancestors and reject
+  linked/changed output objects. Checkpoint updates require this run's owned
+  identities; ZIPs use an explicit bounded roster. Add real file/link/race/failure
+  regressions while preserving parser, worker and dependency bounds.
+
 - Round 3: pin all seven runtime/transitive/build/installer dependencies and
   approved wheel SHA-256 values. Require hash-checked binary installation with
   an installation receipt; prevent unpinned local-project build downloads.

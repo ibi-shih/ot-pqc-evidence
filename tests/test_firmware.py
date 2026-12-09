@@ -153,8 +153,9 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(without["embedded_certificates"], [])
         self.assertEqual(len(without["member_inventory"]), 2)
         self.assertEqual(len(without["skipped_members"]), 2)
-        self.assertEqual(self.cmd(source, output, "--select-member", "delivery.zip"), 0)
-        selected = json.loads(output.read_text())["observations"][0]
+        selected_output=self.root / "selected-report.json"
+        self.assertEqual(self.cmd(source, selected_output, "--select-member", "delivery.zip"), 0)
+        selected = json.loads(selected_output.read_text())["observations"][0]
         self.assertEqual(selected["selected_member"], "delivery.zip")
         self.assertEqual(len(selected["member_inventory"]), 4)
         self.assertEqual(selected["embedded_certificates"][0]["source"],

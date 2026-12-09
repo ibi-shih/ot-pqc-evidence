@@ -13,6 +13,7 @@ from .worker_limits import WorkerLimits
 from .pack import build_pack
 from .scanner import ProbeError, probe_ssh, probe_tls, report, scan_certificate_file
 from .target import approved_lab_ip
+from .safe_output import check_new_output, write_new
 
 
 def build_parser():
@@ -71,6 +72,8 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
+        if args.output:
+            check_new_output(args.output)
         if args.command == "compare-firmware":
             if args.output and args.output.resolve() in (args.before.resolve(), args.after.resolve()):
                 raise ProbeError("Output path must not overwrite an input file")
@@ -115,7 +118,7 @@ def main(argv=None):
             result = report(args.asset_id, args.model, args.firmware, observation)
         rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
         if args.output:
-            args.output.write_text(rendered, encoding="utf-8")
+            write_new(args.output, rendered.encode("utf-8"))
         else:
             sys.stdout.write(rendered)
         if args.command == "firmware" and observation["worker_execution"]["status"] != "completed":

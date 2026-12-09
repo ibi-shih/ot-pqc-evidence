@@ -1,5 +1,28 @@
 # Security and responsible testing
 
+Round 4 publication is new-file-only for CLI/environment JSON and result ZIPs.
+It uses an exclusive random sibling, complete write/flush/fsync, then hard-link
+publication that cannot replace an existing destination. Unsupported filesystems
+fail without a direct-write fallback. Windows local-drive directory ancestors
+are held through no-reparse handles without write/delete sharing; Linux walks
+ancestors using no-follow directory descriptors. Directory movement observed
+before publication is rejected. Linux operations remain bound to the opened
+directory even if renamed after that check; this is not an immutable pathname.
+UNC/device/ADS/reserved Windows aliases and linked ancestors are unsupported.
+
+Batch JSON/CSV updates may replace only regular single-link identities created
+by that in-memory owner. Each file is atomic; the CSV/JSON pair is not a multi-file
+transaction. ZIP packaging excludes unlisted files and uses bounded regular
+no-follow handle reads with link and metadata checks. ZIP publication follows
+successful archive completion. Streaming logs intentionally may remain partial;
+completed checkpoints remain on packaging failure, which emits no success ZIP.
+
+This does not authenticate JSON, freeze executing code/directories or prevent
+arbitrary same-user/privileged writers. Directory-entry power-loss durability is
+not promised. Cleanup targets only the writer's own staging identity; crashes or
+permission changes can leave staging files. Windows files inherit directory ACLs.
+Worker-private control files and older input-path APIs remain separate scope.
+
 Round 3's supported installation uses seven exact dependency versions, approved
 wheel hashes, `--require-hashes --only-binary=:all:` and an install receipt.
 Local editable installation disables dependency resolution, build isolation and

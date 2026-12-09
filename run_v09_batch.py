@@ -10,6 +10,7 @@ import argparse
 import csv
 import hashlib
 import importlib.metadata
+import io
 import json
 import os
 import re
@@ -24,9 +25,11 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from ot_pqc.provenance import collect_provenance
+from ot_pqc.safe_output import (OutputOwner, check_output_directory, create_run_directory,
+                                new_log, publish_new, read_output, write_new)
 
 
-RUNNER_VERSION = "v09-r03-provenance-1"
+RUNNER_VERSION = "v09-r04-safe-output-1"
 RUNTIME_VERSION = "0.9.03"
 PACKAGE_VERSION = "0.9.3"  # Python distribution metadata normalizes leading zeroes.
 BASELINE_SCHEMA = "ot-pqc-revalidation-baseline/1"
@@ -160,27 +163,48 @@ def compare_report(document, record):
     return finding, changes
 
 
-def atomic_json(path, value):
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+def atomic_json(path, value, owner=None):
+    data=(json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    (owner.write if owner is not None else write_new)(path,data)
 
 
-def checkpoint(output, rows, total, *, complete=False):
+def checkpoint(output, rows, total, owner, *, complete=False):
     csv_path = output / "summary.csv"
-    temporary = output / "summary.csv.tmp"
-    with temporary.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    os.replace(temporary, csv_path)
+    handle=io.StringIO(newline="")
+    writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+    writer.writeheader()
+    writer.writerows(rows)
+    owner.write(csv_path,handle.getvalue().encode("utf-8-sig"))
     counts = dict(Counter(row["status"] for row in rows))
     atomic_json(output / "summary.json", {
         "runner_version": RUNNER_VERSION, "expected_files": total,
         "completed_files": len(rows), "complete": complete, "counts": counts,
         "overall_pqc_readiness": "unknown",
         "meaning": "SCAN_OK means baseline-matched bounded evidence; skipped content remains uninspected.",
-    })
+    },owner)
+
+
+def package_results(output, result_zip, rows):
+    names={"run_info.json","summary.json","summary.csv"}
+    for row in rows:
+        if not re.fullmatch(r"V09-[0-9]{3}",row["id"]) or row["report"] not in ("",row["id"]+".json"):
+            raise ValueError("Unsafe result roster name")
+        names.add(row["id"]+".log")
+        if row["report"]:
+            names.add(row["report"])
+    def produce(stream):
+        with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+            for name in sorted(names):
+                if Path(name).name!=name or name in (".",".."):
+                    raise ValueError("Unsafe result roster name")
+                with read_output(output/name) as source, archive.open(name,"w") as member:
+                    total=0
+                    while chunk:=source.read(1024*1024):
+                        total+=len(chunk)
+                        if total>JSON_LIMIT:
+                            raise ValueError("Result file exceeds bounded ZIP packaging size")
+                        member.write(chunk)
+    publish_new(result_zip,produce)
 
 
 def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54, timeout=600, dry_run=False,
@@ -192,7 +216,7 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
     records, baseline_hash = load_baseline(baseline, baseline_sha256, expected_count)
     if root.is_symlink() or getattr(root.lstat(), "st_file_attributes", 0) & 0x400:
         raise ValueError("Firmware root must not be a link or reparse point")
-    root, output_root = root.resolve(), output_root.resolve()
+    root, output_root = root.resolve(), check_output_directory(output_root)
     if output_root == root or output_root.is_relative_to(root):
         raise ValueError("Report output must be outside the firmware directory")
     files = inventory(root)
@@ -212,7 +236,8 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
         return 0
 
     output = output_root / ("batch_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + uuid.uuid4().hex[:8])
-    output.mkdir(parents=True, exist_ok=False)
+    create_run_directory(output)
+    owner=OutputOwner()
     atomic_json(output / "run_info.json", {
         "runner_version": RUNNER_VERSION, "package_version": ot_pqc.__version__,
         "distribution_version": importlib.metadata.version("ot-pqc-evidence"),
@@ -220,9 +245,15 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
         "started_at": datetime.now(timezone.utc).isoformat(), "baseline_sha256": baseline_hash,
         "baseline_source_is_reported_evidence_not_vendor_authentication": True,
         "execution_provenance": provenance,
+        "output_policy": {"schema":"ot-pqc-output-policy/1",
+                          "new_outputs":"complete_then_publish_without_overwrite",
+                          "checkpoints":"replace_only_this_run_owned_identities",
+                          "result_zip":"explicit_roster_and_regular_handle_reads",
+                          "max_packaged_file_bytes":JSON_LIMIT,
+                          "stream_logs":"exclusive_new_may_be_partial"},
         "firmware_root": str(root), "per_file_timeout_seconds": timeout,
         "limits": "CLI parser workers retain OS CPU/memory/wall limits; trusted parent capture/hash work is outside worker budgets.",
-    })
+    },owner)
     rows = []
     for record in records:
         relative, path = files[record["relative_path"].casefold()]
@@ -246,7 +277,7 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
                        "--asset-id", asset["id"], "--model", asset["model"],
                        "--firmware", asset["firmware"], "--expected-sha256",
                        record["observation"]["file_sha256"], "--output", str(report_path)]
-            with (output / (ident + ".log")).open("xb") as log:
+            with new_log(output / (ident + ".log")) as log:
                 result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
                                         timeout=timeout, check=False)
             if result.returncode == 3:
@@ -291,14 +322,11 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
             row["detail"] = str(exc)
         row["seconds"] = round(time.monotonic() - start, 3)
         rows.append(row)
-        checkpoint(output, rows, len(records))
+        checkpoint(output, rows, len(records),owner)
         print(f"[{len(rows)}/{len(records)}] {row['status']} {relative}", flush=True)
-    checkpoint(output, rows, len(records), complete=True)
+    checkpoint(output, rows, len(records),owner, complete=True)
     result_zip = output.with_suffix(".zip")
-    with zipfile.ZipFile(result_zip, "x", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(output.iterdir()):
-            if path.is_file() and path.suffix in (".json", ".csv", ".log"):
-                archive.write(path, arcname=path.name)
+    package_results(output,result_zip,rows)
     counts = Counter(row["status"] for row in rows)
     for status in ("SCAN_OK", "REVIEW_REQUIRED", "SCAN_ERROR", "TIMEOUT", "WORKER_INCOMPLETE"):
         print(f"{status}: {counts[status]}", flush=True)

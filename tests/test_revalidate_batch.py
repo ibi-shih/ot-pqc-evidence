@@ -81,6 +81,45 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(self.run_batch(dry_run=True), 0)
         self.assertFalse(self.output.exists())
 
+    def test_result_zip_uses_only_the_explicit_batch_roster(self):
+        actual=batch.package_results
+        def inject(output,result_zip,rows):
+            (output/"unlisted.json").write_bytes(b"must never enter the result ZIP")
+            return actual(output,result_zip,rows)
+        with patch.object(batch,"package_results",side_effect=inject):
+            self.assertEqual(self.run_batch(),0)
+        output,_=self.results()
+        with zipfile.ZipFile(output.with_suffix(".zip")) as archive:
+            self.assertNotIn("unlisted.json",archive.namelist())
+            self.assertIsNone(archive.testzip())
+
+    def test_result_zip_rejects_a_report_replaced_by_a_firmware_hardlink(self):
+        actual=batch.package_results
+        original=(self.inputs/"raw.bin").read_bytes()
+        def inject(output,result_zip,rows):
+            target=output/"V09-001.json"
+            target.unlink()
+            target.hardlink_to(self.inputs/"raw.bin")
+            return actual(output,result_zip,rows)
+        with patch.object(batch,"package_results",side_effect=inject):
+            with self.assertRaisesRegex(ValueError,"linked/nonregular"):
+                self.run_batch()
+        output,_=self.results()
+        self.assertFalse(output.with_suffix(".zip").exists())
+        self.assertEqual((self.inputs/"raw.bin").read_bytes(),original)
+        self.assertEqual(list(self.output.glob(".ot-pqc-*.tmp")),[])
+
+    def test_existing_result_zip_is_preserved(self):
+        actual=batch.package_results
+        def inject(output,result_zip,rows):
+            result_zip.write_bytes(b"existing ZIP marker")
+            return actual(output,result_zip,rows)
+        with patch.object(batch,"package_results",side_effect=inject):
+            with self.assertRaisesRegex(ValueError,"already exists"):
+                self.run_batch()
+        output,_=self.results()
+        self.assertEqual(output.with_suffix(".zip").read_bytes(),b"existing ZIP marker")
+
     def test_invalid_source_anchor_stops_before_scan_or_output(self):
         with patch("run_v09_batch.subprocess.run", side_effect=AssertionError("must not scan")):
             with self.assertRaisesRegex(ValueError, "external anchor"):

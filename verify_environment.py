@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from ot_pqc.provenance import ROOT, collect_provenance
+from ot_pqc.safe_output import write_new
 
 
 def main(argv=None):
@@ -23,7 +24,7 @@ def main(argv=None):
                               ROOT / "dependency_install_report.json"})
             if args.output.resolve() in protected:
                 raise ValueError("Provenance output would overwrite a protected source or receipt")
-            args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            write_new(args.output,(json.dumps(result, indent=2) + "\n").encode("utf-8"))
         print("SOURCE_OK:", result["source"]["manifest_sha256"])
         print("SOURCE_ANCHOR:", result["source"]["external_anchor"])
         print("SOURCE_COMMIT:", result["source"]["revision"]["commit"] or "unknown")
