@@ -23,7 +23,9 @@ jobs:
         shell: pwsh
         run: |
           python -m venv .venv
-          .venv/Scripts/python.exe -m pip --isolated install --require-hashes --only-binary=:all: --force-reinstall --index-url https://pypi.org/simple -r requirements.lock
+          .venv/Scripts/python.exe -m pip --isolated install --require-hashes --only-binary=:all: --force-reinstall --index-url https://pypi.org/simple --report dependency_install_report.json -r requirements.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .venv/Scripts/python.exe -m pip --isolated install --no-deps --no-build-isolation --no-index -e .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .venv/Scripts/python.exe -m pip --isolated install --no-deps --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r desktop/build-requirements.lock
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

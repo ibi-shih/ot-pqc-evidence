@@ -81,7 +81,9 @@ def validate_card(card):
     if card.get("purpose") not in PURPOSES or card.get("kind") not in ("synthetic", "real_deidentified"):
         raise ValueError("評估用途或資料類型錯誤")
     out.update(purpose=card["purpose"], kind=card["kind"])
-    out["stages"] = {key: validate_stage(key, card.get("stages", {}).get(key)) for key in STAGES}
+    if not isinstance(card.get("stages"), dict):
+        raise ValueError("證據階段需為物件")
+    out["stages"] = {key: validate_stage(key, card["stages"].get(key)) for key in STAGES}
     history = card.get("history", [])
     if not isinstance(history, list) or len(history) > 30:
         raise ValueError("修訂紀錄格式錯誤或超過 30 筆")
@@ -129,7 +131,11 @@ def bounded_json(path, limit=REPORT_LIMIT):
         raw = stream.read(limit + 1)
     if len(raw) > limit:
         raise ValueError("JSON 檔案超過讀取上限")
-    return json.loads(raw.decode("utf-8-sig")), hashlib.sha256(raw).hexdigest()
+    try:
+        parsed = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        raise ValueError("JSON 內容無法讀取或結構過深") from exc
+    return parsed, hashlib.sha256(raw).hexdigest()
 
 
 def summarize_report(path):
@@ -151,6 +157,8 @@ def summarize_report(path):
     asset = obj.get("asset", {})
     alias = _text(asset.get("id"), "設備代碼", 180, True)
     model = _text(asset.get("model"), "型號", 180, True)
+    if any(not isinstance(o.get("worker_execution", {}), dict) for o in obs):
+        raise ValueError("worker 狀態格式錯誤")
     partial = any(o.get("worker_execution", {}).get("status", "completed") != "completed"
                   or o.get("skipped_members") or str(o.get("inspection_mode", "")).startswith("hash_only")
                   or str(o.get("archive_member_scan_status", "")).startswith("partial") for o in obs)
