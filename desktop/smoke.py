@@ -27,7 +27,9 @@ def main():
         from desktop.app import App
         import tkinter as tk
         root = tk.Tk(); app = App(root); root.update()
-        check("native_window_created", root.winfo_exists() and root.winfo_width() >= 1020)
+        check("native_window_created", root.winfo_exists() and root.winfo_width() >= 940)
+        result["window_geometry"] = root.geometry()
+        result["screen_size"] = [root.winfo_screenwidth(), root.winfo_screenheight()]
         check("original_pqc_art_loaded", bool(app.images))
         app.load_demo(); root.update(); check("native_cards_table", len(app.table.get_children()) == 2)
         for page in ("overview", "analysis", "cards", "reports", "export", "settings"):

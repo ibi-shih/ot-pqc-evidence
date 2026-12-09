@@ -35,8 +35,10 @@ class App:
         self.search = tk.StringVar()
         self.search.trace_add("write", lambda *_: self.refresh_table())
         self.root.title("量盾 1.0｜離線 PQC 證據工作台")
-        self.root.geometry("1280x880")
-        self.root.minsize(1020, 700)
+        width = min(1280, max(940, self.root.winfo_screenwidth() - 40))
+        height = min(880, max(580, self.root.winfo_screenheight() - 140))
+        self.root.geometry(f"{width}x{height}")
+        self.root.minsize(940, 580)
         self.root.configure(bg=BG)
         self.root.option_add("*Font", (FONT, 10))
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -102,7 +104,16 @@ class App:
         self.breadcrumb = self.label(strip, "工作總覽", 10, MUTED); self.breadcrumb.pack(side="left", padx=26)
         self.status = tk.StringVar(value="就緒 · 未載入私人資料")
         tk.Label(strip, textvariable=self.status, font=(FONT, 9), fg=MUTED, bg="white").pack(side="right", padx=23)
-        self.content = tk.Frame(right, bg=BG); self.content.pack(fill="both", expand=True, padx=25, pady=22)
+        viewport = tk.Frame(right, bg=BG); viewport.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(viewport, bg=BG, highlightthickness=0)
+        vertical = ttk.Scrollbar(viewport, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=vertical.set)
+        vertical.pack(side="right", fill="y"); self.canvas.pack(side="left", fill="both", expand=True)
+        self.content = tk.Frame(self.canvas, bg=BG)
+        self.content_window = self.canvas.create_window(25, 22, window=self.content, anchor="nw")
+        self.content.bind("<Configure>", self.fit_content)
+        self.canvas.bind("<Configure>", self.fit_content)
+        self.root.bind_all("<MouseWheel>", self.scroll_content, add=True)
         self.foot = self.label(right, "本機處理 · 關閉前請保存工作區  |  證據與未知項分開記錄", 9, MUTED)
         self.foot.pack(fill="x", padx=25, pady=(0, 12))
         menu = tk.Menu(self.root)
@@ -112,6 +123,16 @@ class App:
         file_menu.add_separator(); file_menu.add_command(label="離開", command=self.close)
         menu.add_cascade(label="檔案", menu=file_menu)
         self.root.config(menu=menu)
+
+    def fit_content(self, event=None):
+        width = max(600, self.canvas.winfo_width() - 50)
+        height = max(self.content.winfo_reqheight(), self.canvas.winfo_height() - 44)
+        self.canvas.itemconfigure(self.content_window, width=width, height=height)
+        self.canvas.configure(scrollregion=(0, 0, width + 50, height + 44))
+
+    def scroll_content(self, event):
+        if event.widget.winfo_toplevel() == self.root and event.widget.winfo_class() not in ("Text", "Treeview"):
+            self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
     def load_art(self, parent, size, dark=False):
         path = ASSETS / "quantum-shield.png"
@@ -137,11 +158,14 @@ class App:
                  "reports": "報告與版本比較", "export": "交付與匯出", "settings": "設定與說明"}
         self.breadcrumb.configure(text="本機工作區  /  " + names[page])
         getattr(self, "page_" + page)()
+        self.root.update_idletasks()
+        self.fit_content()
+        self.canvas.yview_moveto(0)
 
     def heading(self, title, description):
         self.label(self.content, "PQC EVIDENCE WORKBENCH", 9, BLUE, True).pack(anchor="w")
         self.label(self.content, title, 24, INK, True).pack(anchor="w", pady=(6, 4))
-        self.label(self.content, description, 10, MUTED, wraplength=880).pack(anchor="w", pady=(0, 20))
+        self.label(self.content, description, 10, MUTED, wraplength=max(500, min(880, self.root.winfo_width()-310))).pack(anchor="w", pady=(0, 20))
 
     def panel(self, parent=None):
         return tk.Frame(parent or self.content, bg="white", highlightbackground=LINE, highlightthickness=1)
@@ -171,7 +195,7 @@ class App:
                             ("覆核及交付", "未知、不符與實測證據各自保留，匯出報告與部分 CBOM。")]:
             row = tk.Frame(p, bg="white"); row.pack(fill="x", padx=20, pady=8)
             self.label(row, title, 11, BLUE, True, width=20).pack(side="left")
-            self.label(row, text, 10, MUTED, wraplength=660).pack(side="left", fill="x", expand=True)
+            self.label(row, text, 10, MUTED, wraplength=max(320, min(580, self.root.winfo_width()-550))).pack(side="left", fill="x", expand=True)
         if not self.workspace.cards:
             self.button(p, "載入兩張合成示範卡", self.load_demo).pack(anchor="w", padx=20, pady=(10, 17))
 
@@ -315,13 +339,21 @@ class App:
 
     def edit_card(self, original=None):
         dialog = tk.Toplevel(self.root); dialog.title("設備證據卡" if original else "新增設備證據卡")
-        dialog.geometry("880x760"); dialog.minsize(760, 650); dialog.configure(bg=BG); dialog.transient(self.root); dialog.grab_set()
+        dialog.geometry(f"880x{max(580, min(760, self.root.winfo_screenheight()-140))}")
+        dialog.minsize(760, 580); dialog.configure(bg=BG); dialog.transient(self.root); dialog.grab_set()
         self.label(dialog, "設備證據卡  /  來源、用途與覆核分開記錄", 15, INK, True).pack(anchor="w", padx=22, pady=18)
         book = ttk.Notebook(dialog); book.pack(fill="both", expand=True, padx=20)
         info = tk.Frame(book, bg="white"); stages = tk.Frame(book, bg="white"); history = tk.Frame(book, bg="white")
         book.add(info, text="設備與來源"); book.add(stages, text="六組證據"); book.add(history, text="最近修訂")
         candidate = copy.deepcopy(original) if original else None
-        vals = {}; form = tk.Frame(info, bg="white"); form.pack(fill="both", expand=True, padx=18, pady=14)
+        editor = tk.Canvas(info, bg="white", highlightthickness=0)
+        editor_scroll = ttk.Scrollbar(info, orient="vertical", command=editor.yview)
+        editor.configure(yscrollcommand=editor_scroll.set)
+        editor_scroll.pack(side="right", fill="y"); editor.pack(side="left", fill="both", expand=True)
+        vals = {}; form = tk.Frame(editor, bg="white")
+        form_window = editor.create_window(18, 14, window=form, anchor="nw")
+        form.bind("<Configure>", lambda _: editor.configure(scrollregion=editor.bbox("all")))
+        editor.bind("<Configure>", lambda ev: editor.itemconfigure(form_window, width=max(620, ev.width-36)))
         definitions = [("alias", "匿名設備代碼 *"), ("vendor", "廠牌 *"), ("model", "精確型號 *"),
                        ("hardware", "硬體版次"), ("installed", "實際已裝版本"), ("protocol", "指定介面 *"),
                        ("owner", "追查負責人"), ("due", "追查日 YYYY-MM-DD"), ("source_title", "原廠文件標題"),
@@ -455,7 +487,7 @@ class App:
             p = self.panel(); p.pack(fill="x", pady=(0, 13))
             text = tk.Frame(p, bg="white"); text.pack(side="left", fill="both", expand=True, padx=20, pady=16)
             self.label(text, title, 13, INK, True).pack(anchor="w")
-            self.label(text, description, 10, MUTED, wraplength=680).pack(anchor="w", pady=(5, 0))
+            self.label(text, description, 10, MUTED, wraplength=max(300, min(600, self.root.winfo_width()-540))).pack(anchor="w", pady=(5, 0))
             self.button(p, label, command).pack(side="right", padx=18, pady=15)
         self.label(self.content, "分享前請確認已去識別。人工簽核紀錄不等於經驗證的數位簽章。", 9, MUTED).pack(anchor="w", pady=6)
 
@@ -499,7 +531,7 @@ class App:
             ("PQC 圖案", "量盾原創盾牌、金鑰與量子軌道的品牌識別。不是 IBM 產品、認證標章或設備就緒證明。"),
             ("鍵盤操作", "Tab 移動焦點，Enter 或空白鍵啟動按鈕。Ctrl+S 另存工作區、Ctrl+O 開啟工作區。日期使用 YYYY-MM-DD。")]:
             self.label(p, title, 12, BLUE, True).pack(anchor="w", padx=22, pady=(18, 5))
-            self.label(p, text, 10, MUTED, wraplength=870).pack(anchor="w", padx=22)
+            self.label(p, text, 10, MUTED, wraplength=max(500, min(850, self.root.winfo_width()-340))).pack(anchor="w", padx=22)
         buttons = tk.Frame(p, bg="white"); buttons.pack(anchor="w", padx=22, pady=24)
         self.button(buttons, "開啟工作區", self.open_workspace).pack(side="left")
         self.button(buttons, "另存工作區", self.save_workspace, True).pack(side="left", padx=12)

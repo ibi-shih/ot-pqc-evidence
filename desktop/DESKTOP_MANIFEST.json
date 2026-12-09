@@ -2,12 +2,12 @@
   "files": {
     "desktop/README_\u684c\u9762\u7248.md": "4c7c9e033072914511671f4094818bf916f6210147cdd605a4b4ed8d23a26be5",
     "desktop/__init__.py": "013c5cd712f579df94c427cdac8b5b6558b84ec6cd1ebfbb8e82ac36e35814ba",
-    "desktop/app.py": "876d9f89ba77dc31fea64855ed5c17846fb8dabf822800f4b76459a2428436d5",
+    "desktop/app.py": "724de99b4b01a34db98e5d464229efe8e85ae94b955a837c76e7d89ecfdefb62",
     "desktop/assets/quantum-shield.png": "502d9dd3da0121687c432e76a7346782fd9e0d0567c8b8a4a88871efa07d8637",
     "desktop/build-requirements.lock": "4e02c568eb1e27b45a1c4a126e02c7a45d6836c2d1ceb18149606e0fc171cb6f",
     "desktop/build_windows.py": "ea3257f7e97fb4441674933917936fad6635ef5632b307d70a72ad545d4293d2",
     "desktop/model.py": "96db920d84f2cbdb8cc9affb8760e409f1009e34aade78d5f03733e2814b7e78",
-    "desktop/smoke.py": "67341a35571733a02b1ac9680574f48282c4323a045d9f5a6d45c08ac66b8dfa",
+    "desktop/smoke.py": "99ebfe906a2d2ca4e234b1e1898f2848e2ffa01d8e438b5999f5d58e5eb14e17",
     "desktop_launch.py": "e3d5851be08d4e29fc70744b7f9365ecb646cb3025bd65518d9cde92471b2dac"
   },
   "schema": "liangdun-desktop-source/1"
