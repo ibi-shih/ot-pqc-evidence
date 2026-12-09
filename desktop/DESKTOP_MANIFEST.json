@@ -17,7 +17,7 @@
     "desktop/vendor_check.py": "c0002bbc8b3ae99ab6d9ed2ecc534198cccbc9fc479736bffdfcdb19468921de",
     "desktop_launch.py": "e3d5851be08d4e29fc70744b7f9365ecb646cb3025bd65518d9cde92471b2dac",
     "tests/test_desktop_model.py": "11265fabdd9a93076945c6a37b53ca7910217d5a8db793b66290b6d2e962577d",
-    "tests/test_desktop_workflow.py": "5e797a735efa3af6512daa3c59bd1416586cf767dc24102b366f226c5862e29e",
+    "tests/test_desktop_workflow.py": "d48511c995af07dd9a6b5fc0c5a3c41922a6f06a6737cf4e45f00e4946c42824",
     "tests/test_pqc_core.py": "51981ab5dc38139926914c8ec80d6939d1540250aae0d1c241224bdeaa39e699",
     "tests/test_vendor_check.py": "39f6975aafe01cac00bc42ef214012d9b617afdaf1203fa5a5efeabd53e7ad61"
   },

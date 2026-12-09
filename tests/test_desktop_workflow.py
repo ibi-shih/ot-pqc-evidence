@@ -76,7 +76,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         path=self.folder/'synthetic-inventory.csv'
         rows=list(csv.reader(io.StringIO(path.read_text(encoding='utf-8-sig'))))
         rows[1][3]=''; rows[1][4]=''
-        out=io.StringIO(newline=''); csv.writer(out).writerows(rows); path.write_text(out.getvalue(),encoding='utf-8')
+        out=io.StringIO(newline=''); csv.writer(out).writerows(rows); path.write_bytes(out.getvalue().encode('utf-8'))
         card=v.inventory_cards(path,kind='synthetic',today=TODAY)[0]
         self.assertEqual(v.check_card(card,[self.doc],today=TODAY)['status'],'needs_review')
         card['hardware']='H1'; card['field_evidence']['card_binding']=v.field_binding(card)
