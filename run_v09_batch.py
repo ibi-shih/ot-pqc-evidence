@@ -217,7 +217,10 @@ def run_batch(root, baseline, baseline_sha256, output_root, *, expected_count=54
     if root.is_symlink() or getattr(root.lstat(), "st_file_attributes", 0) & 0x400:
         raise ValueError("Firmware root must not be a link or reparse point")
     root, output_root = root.resolve(), check_output_directory(output_root)
-    if output_root == root or output_root.is_relative_to(root):
+    # Compare physical spellings (including Windows 8.3 aliases), but retain the
+    # original output path for no-follow guarded creation/publication.
+    compared_output = output_root.resolve()
+    if compared_output == root or compared_output.is_relative_to(root):
         raise ValueError("Report output must be outside the firmware directory")
     files = inventory(root)
     wanted = {record["relative_path"].casefold() for record in records}

@@ -69,6 +69,14 @@ and run the full suite in both checkout and complete source archive. Actual CI
 results and operator acceptance are recorded after execution in the private
 handoff. Linux success alone is not Windows acceptance.
 
+Initial Windows CI caught a path-containment regression: the input root was
+resolved while output spelling was kept raw, so aliases of one physical path
+could bypass the lexical inside-input check. Comparison now resolves both
+spellings, while actual guarded creation retains the original output spelling
+so links are not silently followed. The existing inside-input regression remains
+and logs whether path spelling changes on resolution. Final CI is recorded in
+the private delivery after execution.
+
 ## Operator workflow
 
 Keep the accepted round 3 environment. Use the fixed round 4 commit/manifest

@@ -178,6 +178,9 @@ class BatchTests(unittest.TestCase):
 
     def test_output_inside_inputs_is_rejected(self):
         self.output = self.inputs / "reports"
+        print("OUTPUT_CONTAINMENT_CASE " + json.dumps({
+            "native_input_spelling_changes_on_resolution": self.inputs != self.inputs.resolve(),
+            "resolved_output_is_inside_resolved_input": self.output.resolve().is_relative_to(self.inputs.resolve())}))
         with self.assertRaisesRegex(ValueError, "outside the firmware directory"):
             self.run_batch()
         self.assertFalse(self.output.exists())
