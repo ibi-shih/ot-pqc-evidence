@@ -12,7 +12,7 @@ from pathlib import Path
 from ot_pqc import __version__ as ENGINE_VERSION
 from ot_pqc.safe_output import write_new
 
-UI_VERSION = "1.0.0-preview.3"
+UI_VERSION = "1.0.0-preview.4"
 SCHEMA = "liangdun.desktop.workspace/1"
 STAGES = {"vendor": "原廠公告", "version": "版本核對", "config": "設定核對",
           "peer": "對端核對", "test": "現場測試", "signoff": "工程簽核"}
@@ -91,6 +91,9 @@ def validate_card(card):
                       for row in history if isinstance(row, dict)]
     if len(out["history"]) != len(history):
         raise ValueError("修訂紀錄格式錯誤")
+    from .vendor_check import validate_field_evidence, validate_conditions
+    out['field_evidence'] = validate_field_evidence(card.get('field_evidence', {}))
+    out['conditions'] = validate_conditions(card.get('conditions', {}))
     return out
 
 
@@ -112,6 +115,11 @@ def update_card(original, candidate):
             "summary": "核心設備或來源修訂；證據重設待覆核",
             "previous": json.dumps({k: original[k] for k in (*critical, "stages")}, ensure_ascii=False)}][-30:]
         candidate["stages"] = fresh_stages()
+        candidate['field_evidence'] = {}
+        candidate['conditions'] = {}
+    elif original.get('conditions', {}) != candidate.get('conditions', {}):
+        candidate['history'] = [*original['history'], {'at':datetime.now(timezone.utc).isoformat(),
+            'summary':'升級條件覆核已修訂', 'previous':json.dumps(original.get('conditions',{}),ensure_ascii=False)}][-30:]
     return candidate
 
 
@@ -171,6 +179,7 @@ class Workspace:
         self.cards = []
         self.reports = []
         self.pqc_operations = []
+        self.vendor_bulletins = []
         self.dirty = False
 
     def add_card(self, card):
@@ -194,7 +203,47 @@ class Workspace:
 
     def document(self):
         return {"schema": SCHEMA, "ui_version": UI_VERSION, "engine_version": ENGINE_VERSION,
-                "cards": self.cards, "reports": self.reports, "pqc_operations": self.pqc_operations}
+                "cards": self.cards, "reports": self.reports, "pqc_operations": self.pqc_operations,
+                "vendor_bulletins":self.vendor_bulletins}
+
+    def add_bulletin(self, bulletin):
+        from .vendor_check import validate_bulletin, bulletin_fingerprint
+        checked = validate_bulletin(bulletin)
+        if len(self.vendor_bulletins) >= 20: raise ValueError('每個工作區最多 20 份公告核對包')
+        if any(bulletin_fingerprint(d) == bulletin_fingerprint(checked) for d in self.vendor_bulletins):
+            raise ValueError('相同公告核對包已存在')
+        if sum(len(d['source_text'].encode('utf-8')) for d in [*self.vendor_bulletins,checked]) > 4_000_000:
+            raise ValueError('公告文字合計上限 4 MB，請分批建立工作區')
+        self.vendor_bulletins.append(checked); self.dirty = True
+
+    def merge_inventory(self, cards):
+        import copy
+        from .vendor_check import field_binding
+        pending_cards = copy.deepcopy(self.cards)
+        seen = set()
+        for value in cards:
+            card = validate_card(value)
+            identity = tuple(card[k] for k in ('alias','protocol','purpose'))
+            if identity in seen: raise ValueError('匯入清單包含重複設備、介面與用途')
+            seen.add(identity)
+            if not card['field_evidence'] or card['field_evidence']['card_binding'] != field_binding(card):
+                raise ValueError('現場清單來源與卡片內容不一致')
+            index = next((i for i,c in enumerate(pending_cards) if tuple(c[k] for k in ('alias','protocol','purpose'))==identity), None)
+            if index is None:
+                if len(pending_cards) >= 200: raise ValueError('設備卡超過 200 張')
+                pending_cards.append(card)
+            else:
+                old = pending_cards[index]
+                candidate = copy.deepcopy(old)
+                for k in ('vendor','model','hardware','installed','kind','owner','due'):
+                    if card[k] or k not in ('owner','due'): candidate[k] = card[k]
+                candidate = update_card(old,candidate)
+                candidate['field_evidence'] = card['field_evidence']
+                candidate['history'] = [*candidate['history'],{'at':datetime.now(timezone.utc).isoformat(),
+                    'summary':'現場清單匯入／更新；CSV 列 '+str(card['field_evidence']['row']),
+                    'previous':json.dumps(old.get('field_evidence',{}),ensure_ascii=False)}][-30:]
+                pending_cards[index] = candidate
+        self.cards = pending_cards; self.dirty = True
 
     def load(self, path):
         obj, _ = bounded_json(path, limit=8_000_000)
@@ -203,6 +252,9 @@ class Workspace:
         if len(obj["cards"]) > 200 or len(obj["reports"]) > 100:
             raise ValueError("工作區超過上限")
         checked = Workspace()
+        bulletins = obj.get('vendor_bulletins', [])
+        if not isinstance(bulletins,list) or len(bulletins)>20: raise ValueError('公告核對包清單格式錯誤')
+        for bulletin in bulletins: checked.add_bulletin(bulletin)
         for c in obj["cards"]:
             checked.add_card(c)
         ids = [c["id"] for c in checked.cards]
@@ -233,6 +285,7 @@ class Workspace:
                 raise ValueError("不支援的 PQC 作業紀錄")
             clean.append({**record, "verification_origin": "imported_record_not_reexecuted"})
         self.cards, self.reports, self.pqc_operations, self.dirty = checked.cards, reports, clean, False
+        self.vendor_bulletins = checked.vendor_bulletins
 
     def save(self, path):
         data = (json.dumps(self.document(), ensure_ascii=False, indent=2) + "\n").encode("utf-8")

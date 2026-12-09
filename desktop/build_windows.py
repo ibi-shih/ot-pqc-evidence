@@ -37,7 +37,7 @@ def main():
     # Preserve the build and locked input evidence alongside the application.
     shutil.copyfile(ROOT / "requirements.lock", output / "ENGINE_REQUIREMENTS.lock")
     shutil.copyfile(ROOT / "desktop/build-requirements.lock", output / "BUILD_REQUIREMENTS.lock")
-    info = {"ui_version": "1.0.0-preview.3", "engine_version": "0.9.03",
+    info = {"ui_version": "1.0.0-preview.4", "engine_version": "0.9.03",
             "source_commit": os.environ.get("GITHUB_SHA", "local_unrecorded"),
             "engine_baseline_commit": "866dc11d3729a32eaacb5526a45c657d9bfd23bd",
             "adapter": "frozen onedir worker dispatch; original OS resource limits retained",

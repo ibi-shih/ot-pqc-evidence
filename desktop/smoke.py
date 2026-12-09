@@ -13,7 +13,7 @@ from pathlib import Path
 
 def main():
     output = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd()
-    result = {"ui_version": "1.0.0-preview.3", "platform": sys.platform,
+    result = {"ui_version": "1.0.0-preview.4", "platform": sys.platform,
               "frozen": bool(getattr(sys, "frozen", False)), "checks": [], "status": "running"}
     def check(name, condition):
         if not condition: raise AssertionError(name)
@@ -62,6 +62,38 @@ def main():
             result["screenshot_unavailable"] = str(exc)
         with tempfile.TemporaryDirectory(prefix="liangdun-native-acceptance-") as temp:
             folder = Path(temp)
+            from desktop import vendor_check as vc
+            templates=vc.template_files(folder)
+            bulletin=vc.import_bulletin(templates/'synthetic-rules.json')
+            app.workspace.add_bulletin(bulletin)
+            app.workspace.merge_inventory(vc.inventory_cards(templates/'synthetic-inventory.csv',kind='synthetic'))
+            device=app.workspace.cards[-1]
+            check('frozen_vendor_inventory_source_checked',device['field_evidence']['csv_sha256'] != '' and bulletin['source_sha256'] != '')
+            initial=vc.check_card(device,app.workspace.vendor_bulletins)
+            check('frozen_upgrade_needs_explicit_conditions',initial['status']=='needs_conditions' and initial['upgrade_path']==['1.0','1.5','2.0'])
+            app.show('cards'); root.update()
+            app.table.selection_set(device['id']); controls=app.selected_device_check(); root.update()
+            dialogs=[w for w in root.winfo_children() if isinstance(w,tk.Toplevel)]
+            check('native_per_device_result_dialog',len(dialogs)==1 and '逐設備核對' in dialogs[0].title())
+            controls['book'].select(1)
+            for var in controls['states'].values(): var.set('已確認符合')
+            controls['reviewer'].set('synthetic-acceptance')
+            controls['save_button'].invoke(); root.update()
+            checked=vc.check_card(device,app.workspace.vendor_bulletins)
+            check('frozen_upgrade_plan_ready_not_device_certification',checked['status']=='upgrade_plan_ready' and checked['device_pqc_verified'] is False)
+            check('native_condition_confirmation_and_result_rendered',checked['label'] in controls['result_widget'].get('1.0','end'))
+            check('native_per_device_comparison_table',len(app.table.get_children())==3 and checked['label'] in app.table.item(device['id'],'values'))
+            result['device_record_comparison']=checked
+            dialogs[0].destroy(); app.bulletin_manager(); root.update()
+            managers=[w for w in root.winfo_children() if isinstance(w,tk.Toplevel)]
+            check('native_vendor_bulletin_manager',len(managers)==1 and '原廠公告' in managers[0].title())
+            managers[0].destroy(); root.update()
+            try:
+                from PIL import ImageGrab
+                bounds=(root.winfo_rootx(),root.winfo_rooty(),root.winfo_rootx()+root.winfo_width(),root.winfo_rooty()+root.winfo_height())
+                ImageGrab.grab(bbox=bounds).save(output/'desktop-device-cards.png')
+                result['device_cards_screenshot']='desktop-device-cards.png'
+            except Exception as exc: result['device_cards_screenshot_unavailable']=str(exc)
             plaintext = folder / "local-file.dat"
             plaintext.write_bytes(b"Liangdun synthetic PQC file migration acceptance\x00" * 120)
             password = "Temporary-smoke-only-password"
@@ -96,7 +128,8 @@ def main():
             check("partial_cbom_export", cbom["bomFormat"] == "CycloneDX" and cbom["specVersion"] == "1.7")
             backup = folder / "workspace.json"; app.workspace.save(backup)
             restored = m.Workspace(); restored.load(backup)
-            check("workspace_roundtrip", len(restored.cards) == 2 and len(restored.reports) == 1)
+            check("workspace_roundtrip", len(restored.cards) == 3 and len(restored.reports) == 1)
+            check('frozen_bulletin_and_device_check_roundtrip',len(restored.vendor_bulletins)==1 and vc.check_card(restored.cards[-1],restored.vendor_bulletins)['status']=='upgrade_plan_ready')
             check("pqc_imported_history_not_reexecuted", len(restored.pqc_operations) == 5 and all(r["verification_origin"] == "imported_record_not_reexecuted" for r in restored.pqc_operations))
         app.workspace.dirty = False
         root.destroy()

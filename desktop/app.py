@@ -14,6 +14,8 @@ from tkinter import filedialog, messagebox, ttk
 from . import model as m
 from ot_pqc.scanner import ProbeError
 from .pqc_panel import PQCPanel
+from .device_panel import DevicePanel
+from . import vendor_check as vc
 
 NAVY = "#161616"
 BLUE = "#0f62fe"
@@ -25,7 +27,7 @@ ASSETS = Path(__file__).parent / "assets"
 FONT = "Microsoft JhengHei UI"
 
 
-class App(PQCPanel):
+class App(PQCPanel, DevicePanel):
     def __init__(self, root, *, startup_selftest=True):
         self.root = root
         self.workspace = m.Workspace()
@@ -318,13 +320,19 @@ class App(PQCPanel):
         self.root.after(100, self.poll)
 
     def page_cards(self):
-        self.heading("設備證據卡", "每個設備、介面及用途各自記錄；未知資訊保留未知。")
+        self.heading("逐設備證據卡與自動核對", "匯入公告與現場版本清單，逐台核對硬體、版本及升級條件；每項結論保留來源。")
         controls = tk.Frame(self.content, bg=BG); controls.pack(fill="x", pady=(0, 14))
         self.button(controls, "新增設備卡", self.edit_card, True).pack(side="left")
         self.button(controls, "檢視／編輯選取卡", self.edit_selected).pack(side="left", padx=9)
-        ttk.Entry(controls, textvariable=self.search, width=25).pack(side="right")
+        self.button(controls, "查看自動核對", self.selected_device_check).pack(side="left", padx=(0, 8))
+        ttk.Entry(controls, textvariable=self.search, width=16).pack(side="right")
         self.label(controls, "搜尋  ", 10, MUTED).pack(side="right")
-        self.make_table([("alias", "設備代碼", 180), ("model", "型號", 130), ("protocol", "介面", 145),
+        imports = tk.Frame(self.content,bg=BG); imports.pack(fill='x',pady=(0,14))
+        for title, command in [('匯入現場 CSV',self.import_inventory),('公告核對包',self.bulletin_manager),
+                               ('產生格式範本',self.device_templates),('匯出逐設備核對',self.export_device_checks)]:
+            self.button(imports,title,command).pack(side='left',padx=(0,8))
+        self.make_table([("alias", "設備代碼", 155), ("model", "型號／硬體", 145), ("installed", "現場版本", 100),
+                         ("check", "公告與版本核對", 265), ("protocol", "介面", 145),
                          ("purpose", "評估用途", 140), ("kind", "資料類型", 110), ("pending", "待查項目", 240)])
         self.table.bind("<Double-1>", lambda _: self.edit_selected())
         self.refresh_table()
@@ -346,7 +354,8 @@ class App(PQCPanel):
         if self.page == "cards":
             for c in self.workspace.cards:
                 if q and q not in " ".join([c["alias"], c["model"], c["vendor"], c["protocol"]]).lower(): continue
-                self.table.insert("", "end", iid=c["id"], values=(c["alias"], c["model"], c["protocol"],
+                outcome = vc.check_card(c,self.workspace.vendor_bulletins)
+                self.table.insert("", "end", iid=c["id"], values=(c["alias"], c["model"]+' / '+(c['hardware'] or '待補'),c['installed'] or '待補',outcome['label'],c["protocol"],
                     m.PURPOSES[c["purpose"]], "合成示範" if c["kind"] == "synthetic" else "授權去識別", "／".join(m.pending(c)) or "覆核欄已填"))
         elif self.page == "reports":
             for r in self.workspace.reports:
@@ -411,7 +420,8 @@ class App(PQCPanel):
                               kind="synthetic" if kind.get() == "合成示範" else "real_deidentified")
                 fresh = m.new_card(**values)
                 if original:
-                    fresh.update(id=original["id"], stages=copy.deepcopy(original["stages"]), history=copy.deepcopy(original["history"]))
+                    fresh.update(id=original["id"], stages=copy.deepcopy(original["stages"]), history=copy.deepcopy(original["history"]),
+                                 field_evidence=copy.deepcopy(original.get('field_evidence',{})), conditions=copy.deepcopy(original.get('conditions',{})))
                     if any(c["id"] != original["id"] and (c["alias"], c["protocol"], c["purpose"]) == (fresh["alias"], fresh["protocol"], fresh["purpose"]) for c in self.workspace.cards):
                         raise ValueError("相同設備、介面與用途已存在")
                     replacement = m.update_card(original, fresh)
@@ -550,6 +560,7 @@ class App(PQCPanel):
             ("資料保存", "工作區先保留在記憶體。請用「檔案 → 另存工作區」保存，開啟舊工作區可還原。輸出採另存新檔，不覆寫既有結果。"),
             ("分析能力", "離線韌體／憑證觀察、隔離 worker 資源限制、版本觀察比較、證據整理及部分 CBOM。過程不執行韌體，也不會啟動網路探測。"),
             ("PQC 實作", "ML-KEM-768、ML-DSA-65 與 HPKE 檔案保護可在本機實際驗收。加密、還原認證及原檔比對分別記錄；匯入舊紀錄會標記為未重新執行。"),
+            ("逐設備核對", "匯入本機公告核對包與現場 CSV，依精確型號、硬體版次、版本與升級路徑自動比較。規則需人工轉錄覆核；不自動連線設備或下載公告。"),
             ("判讀範圍", "本機檔案的 PQC 作業依實際運算判定。設備通訊仍需核對指定設備、協定、設定與對端；既有韌體觀察不等同整機就緒。"),
             ("PQC 圖案", "量盾原創盾牌、金鑰與量子軌道的品牌識別。不是 IBM 產品、認證標章或設備就緒證明。"),
             ("鍵盤操作", "Tab 移動焦點，Enter 或空白鍵啟動按鈕。Ctrl+S 另存工作區、Ctrl+O 開啟工作區。日期使用 YYYY-MM-DD。")]:
