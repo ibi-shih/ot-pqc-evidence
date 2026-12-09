@@ -23,14 +23,35 @@ class SafeOutputTests(unittest.TestCase):
     def no_staging(self, directory=None):
         self.assertEqual(list((directory or self.root).glob(".ot-pqc-*.tmp")),[])
 
+    def fixture_command(self, command):
+        # Native Windows tools may emit an OEM/ANSI code page even when Python
+        # defaults to UTF-8. Keep diagnostics as bytes; no text is parsed here.
+        result=subprocess.run(command,capture_output=True,timeout=10)
+        self.assertEqual(result.returncode,0,repr((result.stdout,result.stderr)))
+        return result
+
     def directory_link(self, link, target):
         if os.name=="nt":
-            result=subprocess.run(["cmd.exe","/d","/c","mklink","/J",str(link),str(target)],
-                                  capture_output=True,text=True,timeout=10)
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            self.fixture_command(["cmd.exe","/d","/c","mklink","/J",str(link),str(target)])
         else:
             link.symlink_to(target,target_is_directory=True)
         self.addCleanup(lambda:os.rmdir(link) if os.name=="nt" else link.unlink())
+        self.assertTrue(os.path.samefile(link,target))
+
+    def test_native_fixture_output_preserves_non_utf8_bytes_and_failure_status(self):
+        # CP950 byte sequences are deliberately invalid UTF-8. Exercise a real
+        # subprocess through the same capture path as mklink, not a mocked run.
+        command=[sys.executable,"-c",
+                 "import os,sys; os.write(1,bytes.fromhex('a4a4a4e5')); "
+                 "os.write(2,bytes.fromhex('b4fab8d5')); sys.exit(int(sys.argv[1]))"]
+        result=self.fixture_command([*command,"0"])
+        self.assertEqual(result.stdout,bytes.fromhex("a4a4a4e5"))
+        self.assertEqual(result.stderr,bytes.fromhex("b4fab8d5"))
+        with self.assertRaises(self.failureException) as failure:
+            self.fixture_command([*command,"7"])
+        self.assertIn("7 != 0",str(failure.exception))
+        self.assertIn(repr(result.stdout),str(failure.exception))
+        self.assertIn(repr(result.stderr),str(failure.exception))
 
     def test_new_report_is_complete_and_existing_regular_file_is_preserved(self):
         safe.write_new(self.output,b'{"complete":true}\n')

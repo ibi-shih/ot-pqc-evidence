@@ -79,6 +79,25 @@ the private delivery after execution.
 
 ## Operator workflow
 
+### Locale-independent test fixture correction
+
+The initial 115-case operator run on a Chinese Windows environment reported one
+error and one existing symlink capability skip. The junction fixture captured
+`cmd.exe mklink` output in text mode. Non-UTF-8 native diagnostic bytes caused a
+reader-thread UnicodeDecodeError, leaving stdout unavailable; concatenating it
+then raised TypeError before the actual linked-parent protection was exercised.
+
+The fixture now captures raw stdout/stderr bytes, retains the exact diagnostics
+in failure messages and still requires exit status zero. The real directory link
+must also resolve to the intended target. A new real-subprocess regression emits
+CP950 sequences invalid in UTF-8 and verifies exact bytes for both streams, plus
+rejection of a nonzero exit. This makes 116 cases; no test is removed or changed
+to skip. Full cross-platform validation and operator rerun are recorded in the
+private handoff. The runtime source manifest (28 entries), dependency locks and
+0.9.03 version are unchanged; an accepted initial installation needs only this
+test-file correction, not a runtime or dependency reinstall. Preserve the old
+test/log and use a new log filename for the rerun.
+
 Keep the accepted round 3 environment. Use the fixed round 4 commit/manifest
 hash supplied with delivery, create a plain venv, install the same seven locked
 wheel dependencies and receipt, then install this local project with no deps,
