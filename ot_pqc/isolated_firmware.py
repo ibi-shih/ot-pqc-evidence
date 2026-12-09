@@ -41,6 +41,10 @@ def _worker_python():
     Use the same base executable and venv-path handoff as CPython's redirector,
     without the extra launcher process. Never relax the Job's process limit.
     """
+    if getattr(sys, "frozen", False):
+        # The native onedir desktop entry dispatches only our fixed worker.
+        # Do not use onefile: its launcher child violates the one-process Job.
+        return sys.executable, None
     if sys.platform == "win32" and sys.prefix != sys.base_prefix:
         executable = getattr(sys, "_base_executable", None)
         if not executable:

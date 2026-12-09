@@ -13,7 +13,7 @@
     "ot_pqc/firmware_worker.py": "a1fef7d4e9420a5308ea007be6e2108a3d41399e4a49b4e83dc01f4133f04f24",
     "ot_pqc/formats.py": "5cbcee9d7a79dabf6af7b82c3445f219b9cce3508bbd398b46eb65b04219a048",
     "ot_pqc/input_snapshot.py": "93cf3623c664722a06b868d2d3cc007f8806bf399de54525b50cf9f317d866f3",
-    "ot_pqc/isolated_firmware.py": "2e215b106c794152263ba9254fa0263faeb1b7df531fb45a07189c013dac479a",
+    "ot_pqc/isolated_firmware.py": "bc4ca302838670ed434a8519b4f536795c3e158205790cfe3d747a995b3695c4",
     "ot_pqc/lms_material.py": "12573dce1fca1397be7382c50f6399ca359f47bffd6fda085771261d065b1c4d",
     "ot_pqc/pack.py": "f351648825a3bb59e1dd94a9fed8c59a6c436eecf67c56c351313b43db49da47",
     "ot_pqc/pqc_material.py": "72e654cbf61ae671d666f523e4df9339099de1d2473027d44db676aed7c5330b",

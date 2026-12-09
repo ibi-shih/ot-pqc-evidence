@@ -1,0 +1,53 @@
+name: Native Windows Desktop
+
+on:
+  push:
+    branches: [desktop/v1.0-native]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.15'
+      - name: Install locked engine and build dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .venv/Scripts/python.exe -m pip --isolated install --require-hashes --only-binary=:all: --force-reinstall --index-url https://pypi.org/simple -r requirements.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .venv/Scripts/python.exe -m pip --isolated install --no-deps --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r desktop/build-requirements.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .venv/Scripts/python.exe -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run full engine and desktop data tests
+        shell: pwsh
+        run: |
+          .venv/Scripts/python.exe -B -m unittest discover -s tests -v *> desktop-tests.log
+          $result = $LASTEXITCODE
+          Get-Content desktop-tests.log -Tail 15
+          exit $result
+      - name: Build native windowed app and test frozen worker
+        shell: pwsh
+        run: |
+          .venv/Scripts/python.exe -B desktop/build_windows.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve build evidence and native application
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Liangdun-1.0-native-Windows-x64
+          path: |
+            dist/量盾/
+            desktop-tests.log
+          if-no-files-found: error
+          retention-days: 30
