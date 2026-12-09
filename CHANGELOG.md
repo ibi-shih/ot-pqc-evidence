@@ -1,5 +1,15 @@
 # Changelog
 
+## Desktop 1.0.0-preview.5 — 2026-12-10
+
+- Added native, human-reviewed local bulletin transcription and version-2 rules for ordinary security fixes versus PQC support declarations.
+- Added open-ended minimum-version comparisons and explicit unknown-hardware findings without invented applicability or upgrade paths.
+- Added an offline delivery ZIP with readable report, Excel-compatible CSV, source-linked checks, six evidence stages, related local bulletin copies, and a hash manifest.
+- Fixed stale PQC result text after workspace reload; added visible imported-history status and failed-operation receipts with safe file mismatch diagnostics.
+- Added role-specific public/private key file filters and synthetic regression/frozen native acceptance cases. Existing preview.4 artifacts and engine baseline remain separate.
+- No device upgrade, live network probe, firmware execution, or PQC protocol handshake is added.
+
+
 ## 0.9.03 — 2026-12-08 (development round 2)
 
 - Round 4: prevent overwriting user-selected outputs, publish complete reports

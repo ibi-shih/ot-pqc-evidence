@@ -15,6 +15,7 @@ from . import model as m
 from ot_pqc.scanner import ProbeError
 from .pqc_panel import PQCPanel
 from .device_panel import DevicePanel
+from .bulletin_editor import BulletinEditor
 from . import vendor_check as vc
 
 NAVY = "#161616"
@@ -27,7 +28,7 @@ ASSETS = Path(__file__).parent / "assets"
 FONT = "Microsoft JhengHei UI"
 
 
-class App(PQCPanel, DevicePanel):
+class App(PQCPanel, DevicePanel, BulletinEditor):
     def __init__(self, root, *, startup_selftest=True):
         self.root = root
         self.workspace = m.Workspace()
@@ -301,6 +302,10 @@ class App(PQCPanel, DevicePanel):
                     if value["capability"]:
                         self.pqc_capability = {"result": "failed", "reason": value["message"]}
                         self.pqc_sidebar.configure(text="●  PQC 核心驗收未通過", fg="#fa4d56")
+                    else:
+                        self.workspace.pqc_operations.append(value['receipt'])
+                        self.workspace.pqc_operations = self.workspace.pqc_operations[-100:]
+                        self.workspace.dirty = True
                     self.pqc_last_message = value["title"] + "未通過：" + value["message"]
                     self.status.set(value["title"] + "未通過")
                     self.show("pqc")
@@ -329,8 +334,11 @@ class App(PQCPanel, DevicePanel):
         self.label(controls, "搜尋  ", 10, MUTED).pack(side="right")
         imports = tk.Frame(self.content,bg=BG); imports.pack(fill='x',pady=(0,14))
         for title, command in [('匯入現場 CSV',self.import_inventory),('公告核對包',self.bulletin_manager),
-                               ('產生格式範本',self.device_templates),('匯出逐設備核對',self.export_device_checks)]:
+                               ('人工轉錄公告',self.bulletin_editor),('產生格式範本',self.device_templates)]:
             self.button(imports,title,command).pack(side='left',padx=(0,8))
+        exports = tk.Frame(self.content,bg=BG); exports.pack(fill='x',pady=(0,14))
+        self.button(exports,'匯出逐設備核對',self.export_device_checks).pack(side='left',padx=(0,8))
+        self.button(exports,'匯出交付包 ZIP',self.export_delivery_bundle).pack(side='left')
         self.make_table([("alias", "設備代碼", 155), ("model", "型號／硬體", 145), ("installed", "現場版本", 100),
                          ("check", "公告與版本核對", 265), ("protocol", "介面", 145),
                          ("purpose", "評估用途", 140), ("kind", "資料類型", 110), ("pending", "待查項目", 240)])
@@ -512,6 +520,7 @@ class App(PQCPanel, DevicePanel):
         self.real_only = tk.BooleanVar(value=False)
         tk.Checkbutton(self.content, text="證據卡文件與 CSV 僅含授權去識別案例", variable=self.real_only, bg=BG, fg=INK, font=(FONT, 10)).pack(anchor="w", pady=(0, 15))
         for title, description, label, command in [
+            ("多設備核對交付包", "一次匯出可讀報告、Excel CSV、六組證據、相關公告原文與雜湊清單。", "匯出交付包 ZIP", self.export_delivery_bundle),
             ("設備證據卡", "匯出設備、用途、原廠來源與六組證據狀態。", "匯出 Markdown", self.export_markdown),
             ("缺件與追查總表", "Excel 可開啟的 CSV，列出未知項、責任人與追查日。", "匯出 CSV", self.export_csv),
             ("部分 CycloneDX 1.7 CBOM", "選取現有 v0.2 證據包，使用原分析引擎匯出有限清單。", "匯出部分 CBOM", self.export_cbom),
@@ -541,6 +550,18 @@ class App(PQCPanel, DevicePanel):
 
     def export_scope(self):
         return [c for c in self.workspace.cards if not self.real_only.get() or c["kind"] == "real_deidentified"]
+
+    def export_delivery_bundle(self):
+        if self.busy: self.error('請等待目前作業完成。'); return
+        from .delivery import build_delivery
+        real_only = self.page == 'export' and self.real_only.get()
+        target = self.ask_output('量盾_多設備核對交付包', '.zip')
+        if not target: return
+        try:
+            receipt = build_delivery(target,self.workspace,real_only=real_only)
+            self.status.set('交付包已保存：'+str(receipt['devices'])+' 台設備；資料待工程覆核')
+            messagebox.showinfo('交付包已保存',str(target)+'\n\n包含 report.txt、checks.csv、checks.json、六組證據及相關公告；不包含原始韌體或金鑰。',parent=self.root)
+        except Exception as exc: self.error(exc)
 
     def export_cbom(self):
         from ot_pqc.cbom import load_pack, export_cbom
@@ -588,8 +609,15 @@ class App(PQCPanel, DevicePanel):
         path = filedialog.askopenfilename(parent=self.root, title="開啟桌面工作區 JSON", filetypes=[("JSON", "*.json")])
         if path:
             try:
-                self.workspace.load(path); self.source_paths = {}; self.show("overview"); self.status.set("已還原本機工作區")
+                self.restore_workspace(path)
             except (ValueError, OSError, ProbeError, TypeError, KeyError) as exc: self.error(exc)
+
+    def restore_workspace(self, path):
+        self.workspace.load(path)
+        self.source_paths = {}
+        self.pqc_last_message = ('已載入工作區：'+str(len(self.workspace.pqc_operations))+
+                                 ' 筆匯入歷史紀錄，未重新執行。請查看下方作業歷史。')
+        self.show('overview'); self.status.set('已還原本機工作區；PQC 歷史未重新執行')
 
     def error(self, exc, parent=None):
         messagebox.showerror("量盾｜需要處理", str(exc), parent=parent or self.root)

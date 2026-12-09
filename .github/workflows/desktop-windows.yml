@@ -2,7 +2,7 @@ name: Native Windows Desktop
 
 on:
   push:
-    branches: [desktop/v1.0-native]
+    branches: [desktop/v1.0-native, desktop/preview5-evidence-workflow]
   workflow_dispatch:
 
 permissions:

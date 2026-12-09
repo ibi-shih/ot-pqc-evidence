@@ -5,12 +5,17 @@ import json
 import threading
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import pqc_core as pqc
 
 
 class PQCPanel:
+    def pqc_record_failure(self, operation, error):
+        self.workspace.pqc_operations.append(pqc.failure_receipt(operation,error))
+        self.workspace.pqc_operations = self.workspace.pqc_operations[-100:]
+        self.workspace.dirty = True
+
     def pqc_startup_test(self):
         if self.busy:
             self.root.after(1000, self.pqc_startup_test)
@@ -29,7 +34,11 @@ class PQCPanel:
                 result = action()
                 self.events.put(("pqc_done", {"result": result, "capability": capability, "navigate": navigate, "title": title}))
             except Exception as exc:
-                self.events.put(("pqc_error", {"message": str(exc), "capability": capability, "title": title}))
+                operations = {'PQC 金鑰產生':'generate_keyset','PQC 檔案加密':'pqc_encrypt',
+                              'PQC 遷移驗收':'pqc_restore','PQC 檔案還原':'pqc_restore',
+                              'ML-DSA 檔案簽章':'pqc_sign','ML-DSA 簽章驗證':'pqc_verify'}
+                self.events.put(("pqc_error", {"message": str(exc), "capability": capability, "title": title,
+                    'receipt':pqc.failure_receipt(operations.get(title,'pqc_operation'),exc)}))
         threading.Thread(target=run, name="Liangdun-PQC-operation", daemon=False).start()
 
     def pqc_finish(self, value):
@@ -52,6 +61,8 @@ class PQCPanel:
 
     def page_pqc(self):
         self.heading("PQC 核心與離線遷移", "實際執行金鑰建立、檔案加密還原與簽驗章；每個結果都限定用途與驗收範圍。")
+        self.label(self.content,'驗證選檔順序：原始檔 → ML-DSA 簽章 JSON → sign.public.json。加密用 kem.public.json。',
+                   10,'#525252',wraplength=670).pack(anchor='w',pady=(0,12))
         status = self.pqc_capability
         passed = bool(status and status.get("result") == "passed")
         panel = self.panel(); panel.pack(fill="x", pady=(0, 14))
@@ -78,10 +89,35 @@ class PQCPanel:
         panel = self.panel(); panel.pack(fill="both", expand=True)
         self.label(panel, "最近結果", 13, "#161616", True).pack(anchor="w", padx=18, pady=(12, 8))
         self.label(panel, self.pqc_last_message or "尚未執行使用者檔案作業。核心自測使用臨時合成資料，不儲存其私鑰。", 10, "#525252", wraplength=670).pack(anchor="w", padx=18, pady=(0, 13))
+        self.label(panel,'作業歷史（含失敗；匯入歷史不代表重新執行）',11,'#161616',True).pack(anchor='w',padx=18,pady=8)
+        history = ttk.Treeview(panel,columns=('operation','result','origin'),show='headings',height=5)
+        for key,title,width in [('operation','作業',150),('result','結果',170),('origin','紀錄來源',210)]:
+            history.heading(key,text=title); history.column(key,width=width,minwidth=100)
+        for i,row in enumerate(self.workspace.pqc_operations):
+            origin = '匯入歷史，未重新執行' if row.get('verification_origin')=='imported_record_not_reexecuted' else '本次執行'
+            operations = {'generate_keyset':'產生金鑰','pqc_encrypt':'檔案加密','pqc_restore':'檔案還原',
+                          'pqc_sign':'建立簽章','pqc_verify':'驗證簽章','public_key_selection':'選取公鑰'}
+            results = {'completed':'完成','encryption_completed':'加密完成','migration_verified':'還原及原檔比對通過',
+                       'decryption_authenticated':'還原認證通過','signature_created':'簽章已建立','signature_valid':'簽章驗證通過','failed':'未通過，雙擊查看原因'}
+            history.insert('','end',iid=str(i),values=(operations.get(row['operation'],row['operation']),results.get(row['result'],row['result']),origin))
+        history.pack(fill='x',padx=18,pady=(0,12))
+        def details(_=None):
+            selected = history.selection()
+            if not selected: return
+            row = self.workspace.pqc_operations[int(selected[0])]
+            win = tk.Toplevel(self.root); win.title('PQC 作業紀錄'); win.geometry('850x530'); win.transient(self.root)
+            text = tk.Text(win,wrap='word',padx=15,pady=15); text.pack(fill='both',expand=True)
+            text.insert('end',json.dumps(row,ensure_ascii=False,indent=2)); text.configure(state='disabled')
+        history.bind('<Double-1>',details)
+        self.pqc_history_table = history
         self.label(self.content, "本輪保護對象為本機檔案；VPN／TLS／SSH 設備通訊遷移接續需指定設備、對端及授權測試。\n單一檔案支援上限 64 MiB。量盾封裝與簽章不替換原廠韌體格式或設備信任根。", 9, "#525252", wraplength=670).pack(anchor="w", pady=(10, 0))
 
-    def pqc_pick(self, title, *, key=False):
-        return filedialog.askopenfilename(parent=self.root, title=title, filetypes=[("PQC／JSON／PEM 檔案", "*.json *.pem"), ("所有檔案", "*")]) if key else filedialog.askopenfilename(parent=self.root, title=title)
+    def pqc_pick(self, title, *, key=False, private=False, public_role=None):
+        if private: filters = [('密碼保護私鑰 PEM','*.pem')]
+        elif public_role: filters = [('此步驟的公鑰 '+public_role,public_role),('其他 JSON 公鑰','*.json')]
+        elif key: filters = [('公鑰／封裝／簽章 JSON','*.json')]
+        else: filters = [('所有檔案','*')]
+        return filedialog.askopenfilename(parent=self.root,title=title,filetypes=filters)
 
     def pqc_password(self, confirm=False):
         password = simpledialog.askstring("私鑰密碼", "輸入私鑰密碼（至少 12 個字元）。密碼不會寫入報告或工作區。", show="*", parent=self.root)
@@ -96,7 +132,8 @@ class PQCPanel:
         return password
 
     def pqc_public(self, title, algorithm):
-        path = self.pqc_pick(title, key=True)
+        role = 'kem.public.json' if algorithm == 'ML-KEM-768' else 'sign.public.json'
+        path = self.pqc_pick(title, key=True, public_role=role)
         if not path: return None
         try:
             public = pqc.load_public(path, algorithm)
@@ -104,7 +141,10 @@ class PQCPanel:
             if not messagebox.askokcancel("核對外部公鑰", algorithm + " 公鑰 SHA-256 指紋：\n\n" + fingerprint + "\n\n請以可信管道核對公鑰擁有者。檔案內的指紋不會自動證明身分。", parent=self.root):
                 return None
             return path
-        except Exception as exc: self.error(exc); return None
+        except Exception as exc:
+            self.pqc_record_failure('public_key_selection',exc)
+            self.pqc_last_message = '公鑰選取未通過：'+str(exc)
+            self.show('pqc'); self.error(exc); return None
 
     def pqc_keys(self):
         parent = filedialog.askdirectory(parent=self.root, title="選擇受控的金鑰保存資料夾")
@@ -133,7 +173,7 @@ class PQCPanel:
     def pqc_restore(self, compare=False):
         source = self.pqc_pick("選擇量盾 PQC 加密封裝 JSON", key=True)
         if not source: return
-        private = self.pqc_pick("選擇收件者 kem.private.pem", key=True)
+        private = self.pqc_pick("選擇收件者 kem.private.pem", private=True)
         if not private: return
         password = self.pqc_password()
         if password is None: return
@@ -150,7 +190,7 @@ class PQCPanel:
     def pqc_sign(self):
         source = self.pqc_pick("選擇要以 ML-DSA 簽章的本機檔案")
         if not source: return
-        private = self.pqc_pick("選擇簽章者 sign.private.pem", key=True)
+        private = self.pqc_pick("選擇簽章者 sign.private.pem", private=True)
         if not private: return
         password = self.pqc_password()
         if password is None: return

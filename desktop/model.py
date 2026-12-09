@@ -12,13 +12,13 @@ from pathlib import Path
 from ot_pqc import __version__ as ENGINE_VERSION
 from ot_pqc.safe_output import write_new
 
-UI_VERSION = "1.0.0-preview.4"
+UI_VERSION = "1.0.0-preview.5"
 SCHEMA = "liangdun.desktop.workspace/1"
 STAGES = {"vendor": "原廠公告", "version": "版本核對", "config": "設定核對",
           "peer": "對端核對", "test": "現場測試", "signoff": "工程簽核"}
 STATES = {"unknown": "未知", "evidence": "有證據", "mismatch": "不符", "na": "不適用"}
 PURPOSES = {"key_establishment": "網路金鑰建立", "authentication": "身分驗證",
-            "firmware_signing": "韌體簽章／開機鏈"}
+            "firmware_signing": "韌體簽章／開機鏈", "security_remediation": "一般安全修正核對"}
 REPORT_LIMIT = 2_000_000
 
 
@@ -273,7 +273,8 @@ class Workspace:
                    "algorithms", "public_key_fingerprints", "private_key_storage", "profile", "plaintext_bytes",
                    "source_sha256", "envelope_sha256", "recipient_fingerprint_sha256", "recovery_validation",
                    "restored_sha256", "restored_bytes", "original_comparison", "algorithm", "file_sha256",
-                   "signer_fingerprint_sha256", "signature_file_sha256", "verification_origin"}
+                   "signer_fingerprint_sha256", "signature_file_sha256", "verification_origin",
+                   "source_name", "signature_name", "error_code", "error_details"}
         if not isinstance(operations, list) or len(operations) > 100:
             raise ValueError("PQC 作業紀錄格式錯誤")
         clean = []
@@ -283,6 +284,15 @@ class Workspace:
                 or record.get("scope") != "local_file_pqc_operations"
                 or len(json.dumps(record)) > 65536):
                 raise ValueError("不支援的 PQC 作業紀錄")
+            for key in ('operation','result'):
+                _text(record.get(key),key,180,True)
+            if 'error_details' in record:
+                detail_keys = {'selected_name','expected_algorithm','document_algorithm','document_schema',
+                               'source_name','signature_name','expected_file_sha256','actual_file_sha256',
+                               'expected_file_bytes','actual_file_bytes'}
+                detail = record['error_details']
+                if not isinstance(detail,dict) or set(detail)-detail_keys or any(type(v) not in (str,int) for v in detail.values()):
+                    raise ValueError('PQC 錯誤診斷包含不支援欄位')
             clean.append({**record, "verification_origin": "imported_record_not_reexecuted"})
         self.cards, self.reports, self.pqc_operations, self.dirty = checked.cards, reports, clean, False
         self.vendor_bulletins = checked.vendor_bulletins

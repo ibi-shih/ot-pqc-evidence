@@ -22,8 +22,10 @@ from ot_pqc.scanner import ProbeError
 from ot_pqc.safe_output import create_run_directory, write_new
 
 SCHEMA = "liangdun.vendor-bulletin/1"
+SCHEMA_V2 = "liangdun.vendor-bulletin/2"
+CLAIMS = {"pqc_support": "PQC 支援聲明", "security_fix": "一般安全修正"}
 LIMIT = 1_000_000
-PURPOSES = {"key_establishment", "authentication", "firmware_signing"}
+PURPOSES = {"key_establishment", "authentication", "firmware_signing", "security_remediation"}
 RESULTS = {
     "needs_bulletin": "待補適用公告", "not_applicable": "公告不適用此硬體／介面",
     "conflict": "規則衝突，待覆核", "stale": "公告或現場資料待更新",
@@ -100,7 +102,7 @@ def _fields(obj, fields):
 
 def validate_bulletin(doc):
     _fields(doc, "schema bulletin_id vendor title url published_on review_due reviewed_by reviewed_on data_kind source_file source_sha256 source_text rules")
-    if doc["schema"] != SCHEMA or doc["data_kind"] not in ("synthetic", "real_deidentified"):
+    if doc["schema"] not in (SCHEMA, SCHEMA_V2) or doc["data_kind"] not in ("synthetic", "real_deidentified"):
         raise CheckError("不支援的公告格式或資料類型")
     for key in ("bulletin_id", "vendor", "title", "reviewed_by"): _text(doc[key], 180)
     _text(doc["url"], 2000)
@@ -117,14 +119,25 @@ def validate_bulletin(doc):
     if not isinstance(doc["rules"], list) or not 1 <= len(doc["rules"]) <= 30: raise CheckError("每份公告需含 1 至 30 條規則")
     ids = set()
     for rule in doc["rules"]:
-        _fields(rule, "id model hardware protocol purpose algorithm version_scheme supported target_version upgrade_edges requirements quote")
-        for k in ("id", "model", "protocol", "algorithm", "target_version"): _text(rule[k], 180)
+        fields = "id model hardware protocol purpose algorithm version_scheme supported target_version upgrade_edges requirements quote"
+        _fields(rule, fields + (" claim_type" if doc["schema"] == SCHEMA_V2 else ""))
+        for k in ("id", "model", "protocol", "target_version"): _text(rule[k], 180)
+        claim = rule.get("claim_type", "pqc_support")
+        if claim not in CLAIMS: raise CheckError("公告聲明類型不支援")
+        if claim == "security_fix":
+            if rule["purpose"] != "security_remediation" or rule["algorithm"] != "":
+                raise CheckError("一般安全修正需使用 security_remediation 用途，演算法欄留空；不能冒稱 PQC 支援")
+        else:
+            _text(rule["algorithm"], 180)
+            if rule["purpose"] == "security_remediation": raise CheckError("PQC 聲明需指定密碼技術用途")
         if rule["id"] in ids: raise CheckError("公告規則代碼重複")
         ids.add(rule["id"])
         quote = _text(rule["quote"], 12000)
         if quote not in text: raise CheckError("規則引文不存在於公告原文")
-        if rule["purpose"] not in PURPOSES or rule["version_scheme"] not in ("numeric_dotted", "exact_list"): raise CheckError("用途或版本規則不支援")
-        if not isinstance(rule["hardware"], list) or not 1 <= len(rule["hardware"]) <= 50: raise CheckError("需明列硬體版次，不能省略或使用萬用字元")
+        schemes = ("numeric_dotted", "exact_list", "numeric_minimum") if doc["schema"] == SCHEMA_V2 else ("numeric_dotted", "exact_list")
+        if rule["purpose"] not in PURPOSES or rule["version_scheme"] not in schemes: raise CheckError("用途或版本規則不支援")
+        minimum_hardware = 0 if doc["schema"] == SCHEMA_V2 else 1
+        if not isinstance(rule["hardware"], list) or not minimum_hardware <= len(rule["hardware"]) <= 50: raise CheckError("硬體版次格式錯誤；未明列請使用第二版格式的空清單，核對結果保留待覆核")
         for h in rule["hardware"]:
             _text(h, 180)
             if h == "*": raise CheckError("硬體版次不能使用萬用字元")
@@ -134,6 +147,9 @@ def validate_bulletin(doc):
         if rule["version_scheme"] == "numeric_dotted":
             if len(supported) != 2 or numeric_version(supported[0]) > numeric_version(supported[1]): raise CheckError("版本範圍順序錯誤")
             if not numeric_version(supported[0]) <= numeric_version(rule["target_version"]) <= numeric_version(supported[1]): raise CheckError("目標版本不在公告支援範圍")
+        elif rule["version_scheme"] == "numeric_minimum":
+            if len(supported) != 1 or numeric_version(rule["target_version"]) < numeric_version(supported[0]):
+                raise CheckError("某版起及更新需僅填一個最低版本，目標版本不得低於此版本")
         elif rule["target_version"] not in supported: raise CheckError("目標版本未列為支援版本")
         edges = rule["upgrade_edges"]
         if not isinstance(edges, list) or len(edges) > 100: raise CheckError("升級路徑格式錯誤")
@@ -141,7 +157,7 @@ def validate_bulletin(doc):
             if not isinstance(edge, list) or len(edge) != 2: raise CheckError("每個升級步驟需有起點與終點")
             for v in edge:
                 _text(v, 180)
-                if rule["version_scheme"] == "numeric_dotted": numeric_version(v)
+                if rule["version_scheme"] != "exact_list": numeric_version(v)
         reqs = rule["requirements"]
         if not isinstance(reqs, list) or len(reqs) > 20: raise CheckError("升級條件超過上限")
         req_ids = set()
@@ -214,7 +230,7 @@ def inventory_cards(path, *, kind="real_deidentified", today=None):
         if _iso(values['observed_on']) > today: raise CheckError(f"CSV 第 {i} 列觀察日期在未來")
         _text(values['collector'], 180)
         card = new_card(**{k:v for k,v in values.items() if k not in ('observed_on','collector')}, kind=kind)
-        if not card['hardware'] or not card['installed']: raise CheckError(f"CSV 第 {i} 列缺少硬體或現場版本")
+        # Missing field data is a finding, never a reason to invent a value.
         identity = (card['alias'], card['protocol'], card['purpose'])
         if identity in seen: raise CheckError("CSV 含重複設備、介面及用途")
         seen.add(identity)
@@ -240,7 +256,16 @@ def applicable_rules(card, bulletins):
 
 
 def _version(rule, value):
-    return numeric_version(value) if rule['version_scheme'] == 'numeric_dotted' else value
+    return value if rule['version_scheme'] == 'exact_list' else numeric_version(value)
+
+
+def version_supported(rule, value):
+    version = _version(rule, value)
+    if rule['version_scheme'] == 'numeric_minimum':
+        return version >= numeric_version(rule['supported'][0])
+    if rule['version_scheme'] == 'numeric_dotted':
+        return numeric_version(rule['supported'][0]) <= version <= numeric_version(rule['supported'][1])
+    return value in rule['supported']
 
 
 def upgrade_path(rule, current):
@@ -261,13 +286,19 @@ def check_card(card, bulletins, *, today=None):
     result = {'schema':'liangdun.device-check/1','asset_id':card['alias'], 'card_id':card['id'],
               'checked_on':today.isoformat(),'card_binding':field_binding(card),
               'data_kind':card['kind'], 'scope':'supplied local vendor and field records; not live equipment verification',
-              'device_pqc_verified':False, 'source_authenticity':'operator_provided_not_automatically_authenticated',
+              'device_pqc_verified':False, 'claim_type':'not_determined',
+              'source_authenticity':'operator_provided_not_automatically_authenticated',
               'findings':[], 'requirements':[], 'upgrade_path':[]}
     def finish(status, reason):
         result.update(status=status, label=RESULTS[status]); result['findings'].append(reason); return result
     candidates = matching_rules(card, bulletins)
     if not candidates: return finish('needs_bulletin', '找不到同廠牌與精確型號的公告規則。')
+    result['candidate_sources'] = [{'bulletin_id':d['bulletin_id'], 'rule_id':r['id'],
+        'claim_type':r.get('claim_type','pqc_support'), 'quote':r['quote'],
+        'source_sha256':d['source_sha256'], 'url':d['url']} for d,r in candidates]
     if not card['hardware'] or not card['protocol']: return finish('needs_review', '缺少硬體版次或指定介面，不能選定適用規則。')
+    if any(not r['hardware'] and _normal(card['protocol']) == _normal(r['protocol']) and card['purpose'] == r['purpose'] for d,r in candidates):
+        return finish('needs_review', '公告尚未明列或確認硬體版次適用性；不以空清單當成全部硬體皆適用。')
     exact = applicable_rules(card, bulletins)
     if not exact: return finish('not_applicable', '已匯入公告明列的硬體版次、介面或用途不符；未判定設備不具備 PQC。')
     if len(exact) != 1: return finish('conflict', '有多筆同時適用的規則，請移除舊包或覆核衝突，程式不自行選一筆。')
@@ -275,20 +306,23 @@ def check_card(card, bulletins, *, today=None):
     package_hash = bulletin_fingerprint(doc)
     result['source'] = {k:doc[k] for k in ('bulletin_id','title','url','published_on','review_due','reviewed_by','reviewed_on','source_sha256','source_file','data_kind')}
     result['source'].update(rule_id=rule['id'], quote=rule['quote'], bulletin_sha256=package_hash)
-    result.update(algorithm=rule['algorithm'], target_version=rule['target_version'], installed_version=card['installed'])
+    result.update(algorithm=rule['algorithm'], target_version=rule['target_version'], installed_version=card['installed'],
+                  claim_type=rule.get('claim_type','pqc_support'), version_scheme=rule['version_scheme'], supported=rule['supported'])
     if card['kind'] != doc['data_kind']: return finish('needs_review', '合成公告與實際設備資料不得混用為通過證據。')
     if not _iso(doc['reviewed_on']) <= today <= _iso(doc['review_due']): return finish('stale', '公告已過複查日，或覆核日期在未來。')
     field = card.get('field_evidence', {})
+    if not card['installed']: return finish('needs_version_evidence', '現場已裝版本尚未取得；不能進行版本比較。')
     if not field or field.get('card_binding') != field_binding(card): return finish('needs_version_evidence', '已裝版本只有人工欄位或設備資料已變更；請匯入對應現場版本清單。')
     result['field_evidence'] = field
     age = (today - _iso(field['observed_on'])).days
     if age < 0 or age > 30: return finish('stale', '現場版本資料超過 30 天或日期在未來，請重新取得清單。')
     try:
-        version = _version(rule, card['installed'])
-        supported = (_version(rule, rule['supported'][0]) <= version <= _version(rule, rule['supported'][1])) if rule['version_scheme']=='numeric_dotted' else card['installed'] in rule['supported']
+        supported = version_supported(rule, card['installed'])
         route = upgrade_path(rule, card['installed'])
     except CheckError: return finish('needs_review', '現場版本格式不符原廠明列的比較規則；未以字串大小推測。')
-    if supported: return finish('declared_version_match', '匯入的現場版本符合這份公告規則；仍需核對設定、對端與現場協商。')
+    if supported:
+        note = '一般安全修正的版本條件符合；不代表設備支援或已啟用 PQC。' if result['claim_type']=='security_fix' else '匯入的現場版本符合這份公告規則；仍需核對設定、對端與現場協商。'
+        return finish('declared_version_match', note)
     result['upgrade_path'] = route
     if not route: return finish('needs_upgrade_path', '目前版本不在公告支援範圍；公告未明列從此版本到目標版的完整升級路徑。')
     for req in rule['requirements']:
@@ -338,5 +372,21 @@ def template_files(parent, *, today=None):
              'README.txt':('此資料夾全是合成示範，不是原廠支援證據。\n先匯入規則 JSON，再以「合成示範」匯入 CSV。\n'
                 '真實公告請保存 UTF-8 TXT／MD 原文及來源網址、日期、SHA-256；人工轉錄與覆核規則後再匯入。\n'
                 'PDF、掃描圖片與自由文字不會自動轉成可信規則；不會連線原廠或現場設備。\n').encode()}
+    safety_text = ('SYNTHETIC EXAMPLE ONLY — NOT A REAL VENDOR ANNOUNCEMENT.\n'
+                   'FixtureVendor LabBox hardware H1, SSH security correction: 3.17 and later.\n')
+    safety = copy.deepcopy(doc)
+    safety.update(schema=SCHEMA_V2,bulletin_id='SYNTHETIC-SSH',title='合成一般安全修正範例，非 PQC 聲明',
+                  source_file='synthetic-security-bulletin.txt',source_sha256=_digest(safety_text.encode()))
+    safety['rules'] = [{'id':'SSH-H1','model':'LabBox','hardware':['H1'],'protocol':'SSH',
+        'purpose':'security_remediation','algorithm':'','claim_type':'security_fix',
+        'version_scheme':'numeric_minimum','supported':['3.17'],'target_version':'3.17',
+        'upgrade_edges':[],'requirements':[],'quote':safety_text.splitlines()[1]}]
+    safety_csv = io.StringIO(newline=''); safety_writer=csv.writer(safety_csv); safety_writer.writerow(CSV_FIELDS)
+    safety_writer.writerow(['SYNTHETIC-SSH','FixtureVendor','LabBox','H1','3.17','SSH','security_remediation',
+                           today.isoformat(),'synthetic-fixture-generator','',''])
+    files.update({'synthetic-security-bulletin.txt':safety_text.encode(),
+        'synthetic-security-rules.json':json.dumps(safety,ensure_ascii=False,indent=2).encode(),
+        'synthetic-security-inventory.csv':('\ufeff'+safety_csv.getvalue()).encode()})
+    files['README.txt'] += ('另含 synthetic-security-* 三檔：第二版格式、一般 SSH 安全修正及某版起及更新的範例；未宣告 PQC。\n').encode()
     for name, data in files.items(): write_new(folder/name,data)
     return folder

@@ -36,7 +36,10 @@ SUITE = hpke.Suite(hpke.KEM.MLKEM768, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GC
 
 
 class PQCError(ValueError):
-    pass
+    def __init__(self, message, *, code='operation_failed', details=None):
+        super().__init__(message)
+        self.code = code
+        self.details = details or {}
 
 
 def _canonical(value):
@@ -114,7 +117,12 @@ def load_public(path, algorithm):
         raise PQCError("不支援的公鑰演算法")
     doc, _ = _read_json(path, KEY_LIMIT)
     if set(doc) != {"schema", "algorithm", "public_key_spki_der", "fingerprint_sha256"} or doc.get("schema") != PUBLIC_SCHEMA or doc.get("algorithm") != algorithm:
-        raise PQCError("公鑰格式或演算法不符")
+        expected_name = 'kem.public.json' if algorithm == 'ML-KEM-768' else 'sign.public.json'
+        raise PQCError('公鑰格式或演算法不符。此步驟需要 '+expected_name+'（'+algorithm+'）；目前選取：'+Path(path).name+
+                       '。簽章 JSON、加密封裝與另一種公鑰不能互換。', code='wrong_public_key_document',
+                       details={'selected_name':Path(path).name,'expected_algorithm':algorithm,
+                                'document_algorithm':str(doc.get('algorithm','未提供'))[:80],
+                                'document_schema':str(doc.get('schema','未提供'))[:80]})
     key = ser.load_der_public_key(_unb64(doc["public_key_spki_der"], 4096))
     expected = mlkem.MLKEM768PublicKey if algorithm == "ML-KEM-768" else mldsa.MLDSA65PublicKey
     if not isinstance(key, expected) or not isinstance(doc["fingerprint_sha256"], str) or not hmac.compare_digest(_fingerprint(key), doc["fingerprint_sha256"]):
@@ -144,6 +152,15 @@ def _receipt(operation, result, **fields):
             "scope": "local_file_pqc_operations", "cryptography_version": cryptography.__version__,
             "key_trust_basis": "operator-selected external public/private key; verify fingerprint out of band",
             **fields}
+
+
+def failure_receipt(operation, error):
+    # No exception traceback, local key bytes, or password is serialized.
+    safe_keys = {'selected_name','expected_algorithm','document_algorithm','document_schema',
+                 'source_name','signature_name','expected_file_sha256','actual_file_sha256',
+                 'expected_file_bytes','actual_file_bytes'}
+    details = {k:v for k,v in getattr(error,'details',{}).items() if k in safe_keys}
+    return _receipt(operation,'failed',error_code=getattr(error,'code','operation_failed'),error_details=details)
 
 
 def generate_keyset(parent, password):
@@ -185,6 +202,7 @@ def seal_file(source, target, recipient_public):
     output = _canonical(envelope)
     write_new(Path(target), output)
     return _receipt("pqc_encrypt", "encryption_completed", profile=PROFILE, plaintext_bytes=len(raw),
+                    source_name=Path(source).name,
                     source_sha256=digest, envelope_sha256=hashlib.sha256(output).hexdigest(),
                     recipient_fingerprint_sha256=_fingerprint(key), recovery_validation="not_run")
 
@@ -233,6 +251,7 @@ def sign_file(source, target, private_path, password):
     document = {**statement, "signature_b64": _b64(signature)}
     output = _canonical(document); write_new(Path(target), output)
     return _receipt("pqc_sign", "signature_created", algorithm="ML-DSA-65", file_sha256=digest,
+                    source_name=Path(source).name,
                     signer_fingerprint_sha256=statement["signer_fingerprint_sha256"], signature_file_sha256=hashlib.sha256(output).hexdigest())
 
 
@@ -248,7 +267,13 @@ def verify_file(source, signature_path, trusted_public):
         raise PQCError("簽章不符合選取的外部公鑰")
     raw, digest = _read(source, FILE_LIMIT)
     if len(raw) != doc["file_size_bytes"] or not hmac.compare_digest(digest, doc["file_sha256"]):
-        raise PQCError("原始檔已改變或選取錯誤，簽章不通過")
+        details = {'source_name':Path(source).name,'signature_name':Path(signature_path).name,
+                   'expected_file_sha256':doc['file_sha256'],'actual_file_sha256':digest,
+                   'expected_file_bytes':doc['file_size_bytes'],'actual_file_bytes':len(raw)}
+        raise PQCError('原始檔已改變或選取錯誤，簽章不通過。\n檔案：'+Path(source).name+
+                       '\n簽章記錄大小：'+str(doc['file_size_bytes'])+' bytes；所選檔案：'+str(len(raw))+' bytes'+
+                       '\n預期 SHA-256：'+doc['file_sha256']+'\n實際 SHA-256：'+digest,
+                       code='file_content_mismatch',details=details)
     signature = _unb64(doc["signature_b64"], 3309)
     if len(signature) != 3309:
         raise PQCError("ML-DSA-65 簽章長度不符")
@@ -258,6 +283,7 @@ def verify_file(source, signature_path, trusted_public):
     except InvalidSignature as exc:
         raise PQCError("ML-DSA 驗證失敗，簽章或內容不符") from exc
     return _receipt("pqc_verify", "signature_valid", algorithm="ML-DSA-65", file_sha256=digest,
+                    source_name=Path(source).name, signature_name=Path(signature_path).name,
                     signer_fingerprint_sha256=_fingerprint(key), signature_file_sha256=signature_file_hash)
 
 
