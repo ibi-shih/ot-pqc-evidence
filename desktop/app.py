@@ -37,7 +37,7 @@ class App:
         self.root.title("量盾 1.0｜離線 PQC 證據工作台")
         width = min(1280, max(940, self.root.winfo_screenwidth() - 40))
         height = min(880, max(580, self.root.winfo_screenheight() - 140))
-        self.root.geometry(f"{width}x{height}")
+        self.root.geometry(f"{width}x{height}+10+10")
         self.root.minsize(940, 580)
         self.root.configure(bg=BG)
         self.root.option_add("*Font", (FONT, 10))

@@ -2,7 +2,7 @@
   "files": {
     "desktop/README_\u684c\u9762\u7248.md": "4c7c9e033072914511671f4094818bf916f6210147cdd605a4b4ed8d23a26be5",
     "desktop/__init__.py": "013c5cd712f579df94c427cdac8b5b6558b84ec6cd1ebfbb8e82ac36e35814ba",
-    "desktop/app.py": "724de99b4b01a34db98e5d464229efe8e85ae94b955a837c76e7d89ecfdefb62",
+    "desktop/app.py": "426d1958d9c9caf14105461022bcdb86e62a885353b2e94d052286927bdae452",
     "desktop/assets/quantum-shield.png": "502d9dd3da0121687c432e76a7346782fd9e0d0567c8b8a4a88871efa07d8637",
     "desktop/build-requirements.lock": "4e02c568eb1e27b45a1c4a126e02c7a45d6836c2d1ceb18149606e0fc171cb6f",
     "desktop/build_windows.py": "ea3257f7e97fb4441674933917936fad6635ef5632b307d70a72ad545d4293d2",
