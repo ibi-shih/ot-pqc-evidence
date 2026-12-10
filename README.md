@@ -1,7 +1,5 @@
 # OT PQC Evidence
 
-Brand identity: [量渡 QuantTransit · PQC WORKBENCH](docs/brand/README.md).
-
 An early, evidence-first cryptographic inventory for **one operator-identified industrial device and firmware version**. Version 0.7.0 adds an offline comparison of two firmware observation reports for the same operator-identified asset and model. The v0.6 bounded firmware inspection, single-connection lab probes, and partial CycloneDX 1.7 CBOM export remain available. The pack's and comparison's `overall_pqc_readiness` remain `unknown`: package bytes, certificates, TLS handshakes, SSH advertisements, and vendor documents cannot establish whole-device PQC readiness on their own.
 
 This is not a vulnerability scanner, a certification, or a production OT assessment.
